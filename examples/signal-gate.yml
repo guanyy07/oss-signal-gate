@@ -1,0 +1,20 @@
+# Copy to .signal-gate.yml in your repo root. Rules are read from the PR's
+# base branch, so a PR cannot weaken its own gate. All fields optional.
+# signal-gate never auto-closes/comments/labels and never uses an LLM;
+# keys asking for those are config errors, not options.
+thresholds:
+  large: { files: 20, lines: 800 }
+  huge: { files: 50, lines: 2000 }
+  generated_heavy: { min_lines: 500, min_share: 0.8 }
+  heavy_deletions: { min_deletions: 200, ratio: 4 }
+ignore_paths:
+  - "dist/**"
+  - "build/**"
+  - "**/*.snap"
+disable_signals:
+  - no-linked-issue
+require_tests: true
+# First-time contributors get softer process nags (risk signals unchanged).
+newcomer_friendly: true
+min_title_length: 10
+min_body_length: 20

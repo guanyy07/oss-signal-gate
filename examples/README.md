@@ -9,7 +9,7 @@ npm run demo   # all three, with exit codes; CI runs this too
 node dist/src/cli.js examples/clean-pr.json --no-config
 node dist/src/cli.js examples/low-effort-large-pr.json --no-config
 node dist/src/cli.js examples/docs-pr.json --no-config
-node dist/src/cli.js examples/low-effort-large-pr.json --config examples/oss-signal-gate.config.json
+node dist/src/cli.js examples/low-effort-large-pr.json --config examples/signal-gate.yml
 ```
 
 | File | What it shows | Expected result |
@@ -17,7 +17,8 @@ node dist/src/cli.js examples/low-effort-large-pr.json --config examples/oss-sig
 | `clean-pr.json` | Small focused bug fix: linked issue, verification steps, matching test update | Attention `low`, **no signals** |
 | `low-effort-large-pr.json` | Vague title ("update stuff"), empty body, 25 files, no tests, a CI workflow change, a binary asset, heavy deletions | Attention `high`: `huge-diff`, `code-without-tests`, `ci-workflow-changed`, `binary-files`, `vague-title`, `empty-description` |
 | `docs-pr.json` | Documentation-only typo fix with a verification note | Attention `low`: `docs-only-fix` (info; docs-only PRs are exempt from `no-linked-issue`) |
-| `oss-signal-gate.config.json` | Example configuration (copy to `.oss-signal-gate.json` in your repo root and tune) | — |
+| `signal-gate.yml` | Example rules (copy to `.signal-gate.yml` in your repo root and tune) | — |
+| `oss-signal-gate.config.json` | Same rules in JSON form (`.oss-signal-gate.json` also works) | — |
 
 These files double as regression fixtures: if you change signal logic, run
 all three and check the cards still make sense. When reporting a false

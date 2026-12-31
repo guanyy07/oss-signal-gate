@@ -17,8 +17,11 @@ list, and renders a maintainer-attention card into the job summary:
 - ⚠️ CI/workflow files changed
 - ℹ️ Vague title, tests-only change, binary files, heavy deletions, and more
 
-No single magic score, no auto-close, no auto-label, no hard CI gate by
-default. Every signal shows its evidence (the measured value vs. the
+No single magic score, **never auto-closes, never comments, never
+labels** (hard design rules, not settings — config keys or flags asking
+for them are errors), no LLM judging whether PR claims are true, and no
+hard CI gate by default. The only output surfaces are the job summary
+and JSON: one card per run, no comment spam. Every signal shows its evidence (the measured value vs. the
 threshold, the offending filenames) so a maintainer can agree or dismiss it
 in seconds. Signals are prompts for a human look, not a verdict — that is
 how you avoid false-positive drama with first-time contributors.
@@ -58,7 +61,8 @@ PRs is the #1 reason maintainers drop triage tools.
 | Input | Default | Description |
 |---|---|---|
 | `fail-on` | `never` | Fail the job when a signal at or above this severity fires: `alert`, `warn`, or `never`. The card is always written to the step summary first. |
-| `config` | `.oss-signal-gate.json` | Config path in your repo, loaded from the PR's **base branch** so a PR cannot weaken its own gate. Empty string disables config loading. Missing file on the base branch → defaults. |
+| `output` | `summary` | `summary` = Markdown card in the job summary; `json` = the same analysis as JSON in the summary. There is deliberately no comment/label/close mode. |
+| `config` | *(auto)* | Rules file path in your repo, loaded from the PR's **base branch** so a PR cannot weaken its own gate. Default auto-discovers `.signal-gate.yml`, then `.oss-signal-gate.json`. `none` disables config loading. Missing file on the base branch → defaults. |
 
 ## Quick start (CLI)
 
@@ -127,7 +131,7 @@ $ node dist/src/cli.js examples/low-effort-large-pr.json --no-config
 - ℹ️ **Vague or very short title** — Title "update stuff" does not say what changed. A specific title helps triage and changelogs.
 - ⚠️ **Missing PR description** — Description is 0 character(s) after stripping template boilerplate (minimum 20); reviewers cannot tell what or why.
 
-_Deterministic signals only: no AI-detection guessing, no auto-close. Signals are prompts for a human look, not a verdict._
+_Deterministic signals only: no AI-detection guessing, never auto-closes, never comments or labels. Signals are prompts for a human look, not a verdict._
 [exit 0]
 ```
 
@@ -174,27 +178,47 @@ Notes:
   Chinese description is concise, not empty.
 - Bot PRs (GitHub `type: "Bot"` or a `[bot]` login, e.g. Dependabot) skip the
   title/description signals but still get size/CI/binary signals.
+- **Newcomer-friendly by default** (`newcomerFriendly: true`): when the
+  PR's `author_association` is `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER`,
+  or `NONE`, process nags soften — `code-without-tests` and
+  `empty-description` drop from warn to info, and the info nags
+  (`vague-title`, `no-verification`, `no-linked-issue`) are suppressed.
+  Risk signals (size, CI, binary, deps) never soften. A first PR should
+  get a pointer to the test setup, not a wall of warnings; set
+  `newcomer_friendly: false` to judge everyone identically.
+- `no-verification` is a deterministic *presence* check (is there a note /
+  test file?), never a judgement — LLM or otherwise — of whether a PR's
+  claims are true.
 - Every signal can be turned off individually via `disableSignals`.
 
 ## Configuration
 
-Create `.oss-signal-gate.json` in your repo root (all fields optional):
+Rules live in your repo, external to the action. Create
+`.signal-gate.yml` in the repo root (all fields optional; snake_case in
+YAML, camelCase also accepted — see
+[`examples/signal-gate.yml`](examples/signal-gate.yml)):
 
-```json
-{
-  "thresholds": {
-    "large": { "files": 20, "lines": 800 },
-    "huge": { "files": 50, "lines": 2000 },
-    "generatedHeavy": { "minLines": 500, "minShare": 0.8 },
-    "heavyDeletions": { "minDeletions": 200, "ratio": 4 }
-  },
-  "ignorePaths": ["dist/**", "build/**", "**/*.snap"],
-  "disableSignals": ["no-linked-issue"],
-  "requireTests": true,
-  "minTitleLength": 10,
-  "minBodyLength": 20
-}
+```yaml
+thresholds:
+  large: { files: 20, lines: 800 }
+  huge: { files: 50, lines: 2000 }
+  generated_heavy: { min_lines: 500, min_share: 0.8 }
+  heavy_deletions: { min_deletions: 200, ratio: 4 }
+ignore_paths: ["dist/**", "build/**", "**/*.snap"]
+disable_signals: [no-linked-issue]
+require_tests: true
+newcomer_friendly: true
+min_title_length: 10
+min_body_length: 20
 ```
+
+The JSON form (`.oss-signal-gate.json`, camelCase keys: `ignorePaths`,
+`disableSignals`, `requireTests`, `newcomerFriendly`, `minTitleLength`,
+`minBodyLength`, `thresholds.generatedHeavy`, …) keeps working; if both
+exist, `.signal-gate.yml` wins. The YAML parser is a deliberately small
+subset (maps, scalar lists, flow collections, comments — zero
+dependencies); anchors/block scalars/tabs are line-numbered errors, use
+JSON if you need full YAML.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -207,11 +231,16 @@ Create `.oss-signal-gate.json` in your repo root (all fields optional):
 | `requireTests` | boolean | `true` | `false` disables `code-without-tests` (equivalent to listing it in `disableSignals`). |
 | `minTitleLength` | int 0–200 | `10` | Minimum specific-title length for `vague-title`. |
 | `minBodyLength` | int 0–10000 | `20` | Minimum description length for `empty-description`. |
+| `newcomerFriendly` | boolean | `true` | Soften process nags for first-time contributors (above). Risk signals unchanged. |
 
 Partial configs merge over the defaults field-by-field. Validation is
 strict: unknown keys, unknown signal IDs, non-integer or inverted thresholds
 are errors (CLI exit 2), never silently ignored — a typo like
-`disabelSignals` must not leave a noisy signal running.
+`disabelSignals` must not leave a noisy signal running. Keys asking for
+`autoClose` / `autoLabel` / `comment` / `llm` / `aiDetection` are errors
+too, with the reason spelled out: **signal-gate never auto-closes,
+comments, labels, or uses an LLM to judge PR claims — that is a hard
+design rule, not a setting you can flip.**
 
 **Glob dialect:** `**` matches any characters including `/` (`**/` also
 matches zero directories), `*` matches any characters except `/`, `?` matches
@@ -219,10 +248,12 @@ one character except `/`. A pattern with no `/` matches the basename at any
 depth (`*.snap`). Matching is case-sensitive, paths use `/`, and dotfiles
 match (`.github/**` works).
 
-**Where config is read from:** the CLI auto-loads `./.oss-signal-gate.json`
-unless `--config` or `--no-config` is given. The GitHub Action loads the
-config from the PR's **base branch** via the API — never from the PR head —
-so contributors cannot disable signals or raise thresholds for their own PR.
+**Where config is read from:** the CLI auto-loads `./.signal-gate.yml`
+(else `./.oss-signal-gate.json`) unless `--config` or `--no-config` is
+given; `--config` picks YAML vs JSON by extension. The GitHub Action
+loads the rules from the PR's **base branch** via the API — never from
+the PR head — so contributors cannot disable signals or raise
+thresholds for their own PR.
 
 ## Library usage
 
@@ -248,8 +279,10 @@ dismissible, none of them a claim about who or what wrote the code.
 - **Deterministic:** same input → same card, forever. No model, no network,
   no randomness in the analysis path.
 - **Explainable:** every signal states its evidence and threshold.
-- **No verdict:** no single score, no auto-close, no auto-label. A human
-  decides; the tool just points at where to look first.
+- **No verdict, no spam:** no single score, never auto-closes, never
+  comments, never labels — enforced in code (config/flags asking for
+  them are errors), not just promised. Default output is one job-summary
+  card or JSON. A human decides; the tool just points at where to look.
 - **Fork-safe by construction:** read-only API access, `pull_request` only,
   config from the base branch, PR code is never executed.
 - **Zero runtime dependencies:** small enough to audit in one sitting.
@@ -261,17 +294,19 @@ Not unless you ask it to. The default `fail-on: never` only writes a card to
 the job summary. Even with `fail-on`, nothing is closed or labelled.
 
 **Why is there no PR comment?**
-Commenting on fork PRs requires write permissions, which usually means
-`pull_request_target` — a well-known footgun. The job summary needs no write
-access at all. A sticky-comment mode via an artifact + privileged comment job
-is on the roadmap.
+Restraint is the product: one card in the job summary (or JSON), no
+comment spam, never auto-close/label. Commenting on fork PRs also
+requires write permissions, which usually means `pull_request_target` —
+a well-known footgun. The job summary needs no write access at all, and
+maintainers actually read it when triaging the check. There is no
+comment mode to enable; `--comment` is refused with an explanation.
 
 **My repo legitimately has huge PRs (generated code, vendoring, …).**
 Add those paths to `ignorePaths`, raise the thresholds, or disable the size
 signals. Generated/lock/snapshot files are already excluded by default.
 
 **A signal is wrong for our project. How do I silence just that one?**
-Add its ID to `disableSignals` in `.oss-signal-gate.json`. If it's wrong for
+Add its ID to `disable_signals` in `.signal-gate.yml`. If it's wrong for
 everyone, please open an issue with the PR shape that triggered it.
 
 **Does it phone home / send my PR data anywhere?**
@@ -349,7 +384,6 @@ single-digit ms even at GitHub's 3,000-file API cap) is the point.
 
 ## Roadmap
 
-- [ ] Sticky PR comment via artifact + privileged comment job
 - [ ] `.gitattributes` `linguist-generated` awareness
 - [ ] Contributor-history signals (first PR, prior merged PRs)
 - [x] False-positive benchmark set from real OSS repos (`test/fixtures/real-prs.json`)

@@ -2,15 +2,18 @@
 import { existsSync, readFileSync } from "node:fs";
 import {
   analyzePr,
+  parseSignalGateYaml,
   renderCard,
   resolveConfig,
   ConfigError,
+  YamlError,
   VERSION,
   type PullRequestInput,
 } from "./index.js";
 
 const HELP = `oss-signal-gate ${VERSION} — explainable, deterministic PR signals for maintainers.
-No AI-detection guessing, no auto-close, no single score.
+No AI-detection guessing, never auto-closes/comments/labels, no single
+score, no LLM judging PR claims. Output is one card (Markdown or JSON).
 
 Usage:
   oss-signal-gate <pr.json|-> [options]
@@ -27,26 +30,27 @@ Options:
   --fail-on alert|warn|never
                          Exit 1 when a signal at/above this severity fires
                          (default: never). The card is printed either way.
-  --config <path>        Config JSON file (see below)
-  --no-config            Do not auto-load ./.oss-signal-gate.json
+  --config <path>        Config file: .signal-gate.yml (YAML) or JSON
+  --no-config            Do not auto-load ./.signal-gate.yml / ./.oss-signal-gate.json
   -h, --help             Show this help and exit 0
   --version              Print version and exit 0
 
-Config:
-  Without --config, ./.oss-signal-gate.json is loaded if present.
-  Example:
-  {
-    "thresholds": { "large": { "files": 20, "lines": 800 },
-                    "huge":  { "files": 50, "lines": 2000 },
-                    "generatedHeavy": { "minLines": 500, "minShare": 0.8 },
-                    "heavyDeletions": { "minDeletions": 200, "ratio": 4 } },
-    "ignorePaths": ["dist/**", "**/*.snap"],
-    "disableSignals": ["no-linked-issue"],
-    "requireTests": true,
-    "minTitleLength": 10,
-    "minBodyLength": 20
-  }
-  Unknown keys / signal ids are errors, not silently ignored.
+Config (rules externalized in your repo):
+  Without --config, ./.signal-gate.yml is loaded if present, else
+  ./.oss-signal-gate.json. YAML example (.signal-gate.yml):
+    thresholds:
+      large: { files: 20, lines: 800 }
+      huge:  { files: 50, lines: 2000 }
+    ignore_paths: ["dist/**", "**/*.snap"]
+    disable_signals: [no-linked-issue]
+    require_tests: true
+    newcomer_friendly: true
+    min_title_length: 10
+    min_body_length: 20
+  JSON config uses the camelCase spellings (ignorePaths, requireTests,
+  newcomerFriendly, ...). Unknown keys / signal ids are errors, not
+  silently ignored. Keys asking to auto-close, label, comment, or use an
+  LLM are errors too: signal-gate never does those, by design.
 
 Exit codes:
   0  ok (or no signal reached the --fail-on severity)
@@ -96,6 +100,9 @@ function parseArgs(args: string[]): Options {
       opts.configPath = takeValue("--config");
     } else if (arg === "--no-config") {
       opts.noConfig = true;
+    } else if (["--comment", "--sticky-comment", "--auto-close", "--close", "--label", "--auto-label"].includes(arg)) {
+      fail(`"${arg}" is not supported: signal-gate never auto-closes, comments, or labels PRs. ` +
+        `It writes one card to the job summary (or JSON) and stops.`);
     } else if (arg.startsWith("-") && arg !== "-") {
       fail(`unknown option "${arg}".`);
     } else if (opts.input === undefined) {
@@ -146,8 +153,12 @@ function parsePr(raw: string): PullRequestInput {
 
 function loadConfig(opts: Options): unknown {
   let path = opts.configPath;
-  if (!path && !opts.noConfig && existsSync(".oss-signal-gate.json"))
-    path = ".oss-signal-gate.json";
+  if (!path && !opts.noConfig) {
+    // .signal-gate.yml is the primary external-rules file; the JSON name
+    // keeps working for existing adopters.
+    for (const candidate of [".signal-gate.yml", ".signal-gate.yaml", ".oss-signal-gate.json"])
+      if (existsSync(candidate)) { path = candidate; break; }
+  }
   if (!path) return undefined;
   let raw: string;
   try {
@@ -155,16 +166,18 @@ function loadConfig(opts: Options): unknown {
   } catch (err) {
     fail(`cannot read config "${path}": ${(err as Error).message}`);
   }
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(raw!);
-  } catch (err) {
-    fail(`config "${path}" is not valid JSON: ${(err as Error).message}`);
-  }
-  try {
+    if (/\.ya?ml$/i.test(path)) return parseSignalGateYaml(raw!);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw!);
+    } catch (err) {
+      fail(`config "${path}" is not valid JSON: ${(err as Error).message}`);
+    }
     return resolveConfig(parsed);
   } catch (err) {
-    if (err instanceof ConfigError) fail(`invalid config "${path}": ${err.message}`);
+    if (err instanceof ConfigError || err instanceof YamlError)
+      fail(`invalid config "${path}": ${err.message}`);
     throw err;
   }
 }

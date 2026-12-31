@@ -1,4 +1,16 @@
+import { parseYamlSubset, YamlError } from "./yaml.js";
+
+export { parseYamlSubset, YamlError };
 export const VERSION = "1.0.1";
+
+/**
+ * Hard restraint, by design and not configurable: signal-gate NEVER
+ * auto-closes, auto-labels, or comments on a PR, and never uses an LLM
+ * (or any model) to judge PR claims. It writes one card to the job
+ * summary (or JSON) and stops. Config keys or CLI flags asking for any
+ * of those are errors, not options — see resolveConfig / the CLI.
+ */
+export const NEVER_AUTO_CLOSES = true as const;
 
 export interface PrFile {
   filename: string;
@@ -14,6 +26,8 @@ export interface PullRequestInput {
   /** GitHub API field: total changed files. Used to detect the 3,000-file cap. */
   changed_files?: number;
   user?: { login?: string; type?: string } | null;
+  /** GitHub API field: FIRST_TIME_CONTRIBUTOR / FIRST_TIMER / NONE / CONTRIBUTOR / MEMBER / … */
+  author_association?: string | null;
 }
 
 export type SignalSeverity = "info" | "warn" | "alert";
@@ -65,6 +79,16 @@ export interface SignalGateConfig {
   requireTests: boolean;
   minTitleLength: number;
   minBodyLength: number;
+  /**
+   * Newcomer-friendly thresholds (default true): for first-time
+   * contributors (author_association FIRST_TIME_CONTRIBUTOR / FIRST_TIMER
+   * / NONE), process nags soften — code-without-tests and
+   * empty-description drop from warn to info, and the info-level nags
+   * (vague-title, no-verification, no-linked-issue) are suppressed.
+   * Risk signals (size, CI, binary, deps) are unchanged: friendly does
+   * not mean blind. Set false to judge everyone identically.
+   */
+  newcomerFriendly: boolean;
 }
 
 export const DEFAULT_CONFIG: SignalGateConfig = {
@@ -79,6 +103,7 @@ export const DEFAULT_CONFIG: SignalGateConfig = {
   requireTests: true,
   minTitleLength: 10,
   minBodyLength: 20,
+  newcomerFriendly: true,
 };
 
 export class ConfigError extends Error {}
@@ -90,6 +115,23 @@ const CONFIG_KEYS = new Set([
   "requireTests",
   "minTitleLength",
   "minBodyLength",
+  "newcomerFriendly",
+]);
+
+/** Keys that ask for behavior signal-gate refuses on principle. */
+const FORBIDDEN_KEYS = new Map<string, string>([
+  ["autoClose", "signal-gate never auto-closes PRs"],
+  ["auto_close", "signal-gate never auto-closes PRs"],
+  ["close", "signal-gate never auto-closes PRs"],
+  ["autoLabel", "signal-gate never labels PRs"],
+  ["auto_label", "signal-gate never labels PRs"],
+  ["labels", "signal-gate never labels PRs"],
+  ["comment", "signal-gate never comments on PRs (job summary / JSON only, no comment spam)"],
+  ["stickyComment", "signal-gate never comments on PRs (job summary / JSON only, no comment spam)"],
+  ["llm", "signal-gate never uses an LLM to judge PR claims; signals are deterministic"],
+  ["model", "signal-gate never uses an LLM to judge PR claims; signals are deterministic"],
+  ["aiDetection", "signal-gate never does AI-authorship detection"],
+  ["ai_detection", "signal-gate never does AI-authorship detection"],
 ]);
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -122,11 +164,17 @@ function stringArray(value: unknown, name: string): string[] {
 export function resolveConfig(input?: unknown): SignalGateConfig {
   if (input === undefined || input === null) return structuredClone(DEFAULT_CONFIG);
   if (!isRecord(input)) throw new ConfigError("Config must be a JSON object.");
-  for (const key of Object.keys(input))
+  for (const key of Object.keys(input)) {
+    const forbidden = FORBIDDEN_KEYS.get(key);
+    if (forbidden)
+      throw new ConfigError(
+        `Config key "${key}" is not supported: ${forbidden}. This is a hard design rule, not a setting.`,
+      );
     if (!CONFIG_KEYS.has(key))
       throw new ConfigError(
         `Unknown config key "${key}". Known keys: ${[...CONFIG_KEYS].join(", ")}.`,
       );
+  }
 
   const cfg = structuredClone(DEFAULT_CONFIG);
 
@@ -210,8 +258,46 @@ export function resolveConfig(input?: unknown): SignalGateConfig {
     cfg.minTitleLength = nonNegativeInt(input.minTitleLength, "minTitleLength", 200);
   if (input.minBodyLength !== undefined)
     cfg.minBodyLength = nonNegativeInt(input.minBodyLength, "minBodyLength", 10000);
+  if (input.newcomerFriendly !== undefined) {
+    if (typeof input.newcomerFriendly !== "boolean")
+      throw new ConfigError('"newcomerFriendly" must be true or false.');
+    cfg.newcomerFriendly = input.newcomerFriendly;
+  }
 
   return cfg;
+}
+
+
+const YAML_KEY_ALIASES: Record<string, string> = {
+  ignore_paths: "ignorePaths",
+  disable_signals: "disableSignals",
+  require_tests: "requireTests",
+  min_title_length: "minTitleLength",
+  min_body_length: "minBodyLength",
+  newcomer_friendly: "newcomerFriendly",
+  generated_heavy: "generatedHeavy",
+  heavy_deletions: "heavyDeletions",
+  min_lines: "minLines",
+  min_share: "minShare",
+  min_deletions: "minDeletions",
+};
+function aliasKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(aliasKeys);
+  if (!isRecord(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) out[YAML_KEY_ALIASES[k] ?? k] = aliasKeys(v);
+  return out;
+}
+
+/**
+ * Parse `.signal-gate.yml` text into a validated config. Rules live in
+ * the repo, external to the action, so maintainers tune thresholds
+ * without forking anything. snake_case keys are accepted in YAML
+ * (ignore_paths, require_tests, …) alongside the camelCase JSON names.
+ * Throws ConfigError (bad rules) or YamlError (bad YAML subset syntax).
+ */
+export function parseSignalGateYaml(text: string): SignalGateConfig {
+  return resolveConfig(aliasKeys(parseYamlSubset(text)));
 }
 
 /**
@@ -289,6 +375,8 @@ export interface Analysis {
     /** Pure renames (status "renamed", zero line changes), excluded from counted stats. */
     renamedFiles: number;
     binaryFiles: number;
+    /** True when newcomer-friendly thresholds were applied to this PR. */
+    newcomer: boolean;
     additions: number;
     deletions: number;
     categories: Record<string, number>;
@@ -452,6 +540,10 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
     if (!disabled.has(s.id)) signals.push(s);
   };
   const changed = additions + deletions;
+  const association = (pr.author_association ?? "").toUpperCase();
+  const newcomer = cfg.newcomerFriendly && !isBot(pr) &&
+    (association === "FIRST_TIME_CONTRIBUTOR" || association === "FIRST_TIMER" ||
+     association === "NONE");
   const { large, huge } = cfg.thresholds;
 
   if (typeof pr.changed_files === "number" && Number.isFinite(pr.changed_files) && pr.changed_files > allFiles.length)
@@ -489,9 +581,10 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
   if (cfg.requireTests && liveCodeCount > 0 && testCount === 0)
     push({
       id: "code-without-tests",
-      severity: "warn",
+      severity: newcomer ? "info" : "warn",
       title: "Code changed, no tests touched",
-      detail: `${liveCodeCount} code file(s) changed and no test file was added or updated.`,
+      detail: `${liveCodeCount} code file(s) changed and no test file was added or updated.` +
+        (newcomer ? " First-time contributor: pointing at the test setup beats a warning here." : ""),
     });
 
   if (counted.length > 0 && testCount === counted.length)
@@ -557,7 +650,7 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
     });
 
   const body = stripTemplate(rawBody);
-  if (!bot && isVagueTitle(title, cfg.minTitleLength))
+  if (!bot && !newcomer && isVagueTitle(title, cfg.minTitleLength))
     push({
       id: "vague-title",
       severity: "info",
@@ -596,9 +689,9 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
       const linked = hasIssueRef && !isVagueTitle(title, cfg.minTitleLength);
       push({
         id: "empty-description",
-        severity: linked ? "info" : "warn",
+        severity: linked || newcomer ? "info" : "warn",
         title: linked ? "Very short PR description" : "Missing PR description",
-        detail: `Description is ${body.length} character(s)${cjkChars ? ` (${effectiveBodyLength} effective; CJK characters count double)` : ""} after stripping template boilerplate (minimum ${cfg.minBodyLength})${linked ? ", but the title/body links an issue and the title is specific" : "; reviewers cannot tell what or why"}.`,
+        detail: `Description is ${body.length} character(s)${cjkChars ? ` (${effectiveBodyLength} effective; CJK characters count double)` : ""} after stripping template boilerplate (minimum ${cfg.minBodyLength})${linked ? ", but the title/body links an issue and the title is specific" : newcomer ? "; first-time contributor — a friendly pointer to the PR template beats a warning" : "; reviewers cannot tell what or why"}.`,
       });
     } else if (!docsOnly && !ciOnly) {
       // Verification: touching tests is itself evidence (CI runs them);
@@ -609,14 +702,17 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
         // verification notes.
         /\b(tests?|tested|testing|verif\w*|repro\w*|checked|passing|passes)\b|验证|测试/i.test(body) ||
         /!\[[^\]]*\]\(|user-attachments\//i.test(body);
-      if (!verified)
+      // Deterministic presence check only: signal-gate notes whether a
+      // verification note exists; it never judges (LLM or otherwise)
+      // whether the claim in it is true.
+      if (!verified && !newcomer)
         push({
           id: "no-verification",
           severity: "info",
           title: "No verification note",
-          detail: "Description does not mention how the change was tested or verified, and no test file was touched.",
+          detail: "Description does not mention how the change was tested or verified, and no test file was touched. (Presence check only — signal-gate does not judge whether a verification claim is true.)",
         });
-      if (!hasIssueRef)
+      if (!hasIssueRef && !newcomer)
         push({
           id: "no-linked-issue",
           severity: "info",
@@ -647,6 +743,7 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
       generatedFiles: generated.length,
       renamedFiles: renamed.length,
       binaryFiles: binaryFiles.length,
+      newcomer,
       additions,
       deletions,
       categories,
@@ -669,8 +766,8 @@ export function renderCard(pr: PullRequestInput, a: Analysis): string {
   for (const s of a.signals) lines.push(`- ${ICON[s.severity]} **${s.title}** — ${s.detail}`);
   lines.push(
     "",
-    "_Deterministic signals only: no AI-detection guessing, no auto-close. " +
-      "Signals are prompts for a human look, not a verdict._",
+    "_Deterministic signals only: no AI-detection guessing, never auto-closes, " +
+      "never comments or labels. Signals are prompts for a human look, not a verdict._",
   );
   return lines.join("\n");
 }

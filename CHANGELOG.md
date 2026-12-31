@@ -6,6 +6,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `.signal-gate.yml`: rules externalized in YAML (zero-dependency subset
+  parser with line-numbered errors; snake_case keys). CLI auto-loads it
+  ahead of `.oss-signal-gate.json`; the Action auto-discovers it on the
+  PR base branch. See `examples/signal-gate.yml`.
+- Newcomer-friendly thresholds (`newcomerFriendly`, default true): for
+  `FIRST_TIME_CONTRIBUTOR`/`FIRST_TIMER`/`NONE` authors, process nags
+  soften (warn→info, info nags suppressed) while risk signals (size, CI,
+  binary, deps) are unchanged. `stats.newcomer` reports when applied.
+- Action `output: summary|json` input (default summary). Summary/JSON in
+  the job summary remain the only output surfaces.
+
+### Changed
+
+- Restraint is now enforced, not just documented: config keys
+  (`autoClose`, `autoLabel`, `comment`, `llm`, `aiDetection`, …) and CLI
+  flags (`--comment`, `--auto-close`, `--label`) are hard errors.
+  Signal-gate never auto-closes, comments, labels, or uses an LLM to
+  judge PR claims (`no-verification` is a presence check only, and now
+  says so). Card footer updated accordingly; sticky-comment roadmap
+  item dropped.
+
 ### Fixed
 
 - Pure-rename PRs (zero line changes) no longer read as a huge untested

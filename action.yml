@@ -1,20 +1,31 @@
 name: OSS Signal Gate
 description: >-
   Explainable, deterministic PR signals for maintainers. Read-only and
-  fork-safe: never executes PR code, no AI-detection guessing, no auto-close.
+  fork-safe: never executes PR code, no AI-detection guessing, never
+  auto-closes, never comments or labels. One card in the job summary
+  (or JSON) — no comment spam, by design.
 inputs:
   fail-on:
     description: "Fail the check on: alert | warn | never"
     required: false
     default: "never"
+  output:
+    description: >-
+      summary (default): Markdown card in the job summary only.
+      json: the same analysis as JSON in the job summary, for tooling
+      that scrapes it. There is deliberately no comment/label/close
+      output mode.
+    required: false
+    default: "summary"
   config:
     description: >-
-      Path to the config file in the repository (loaded from the PR's base
-      branch, so a PR cannot weaken its own gate). Set to an empty string
-      to disable config loading. If the file does not exist on the base
-      branch, defaults are used.
+      Path to the rules file in the repository (.signal-gate.yml or JSON),
+      loaded from the PR's base branch so a PR cannot weaken its own gate.
+      Empty (default) auto-discovers .signal-gate.yml, then
+      .oss-signal-gate.json, on the base branch; neither present means
+      defaults. Set to "none" to disable config loading entirely.
     required: false
-    default: ".oss-signal-gate.json"
+    default: ""
 runs:
   using: composite
   steps:
@@ -35,41 +46,70 @@ runs:
         PR_NUMBER: ${{ github.event.pull_request.number }}
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         FAIL_ON: ${{ inputs.fail-on }}
+        OUTPUT: ${{ inputs.output }}
         CONFIG_PATH: ${{ inputs.config }}
       run: |
         set -uo pipefail
+        case "${OUTPUT}" in
+          summary) FORMAT=md ;;
+          json) FORMAT=json ;;
+          *) echo "::error::output must be \"summary\" or \"json\", got \"${OUTPUT}\". There is no comment/label/close mode: signal-gate never auto-closes, comments, or labels."; exit 2 ;;
+        esac
         # Fetch PR metadata and the full file list. --paginate --slurp wraps
         # each page in an outer array; without --slurp, gh concatenates one
         # JSON array per page and JSON.parse fails on PRs over 100 files.
         gh api "repos/${REPO}/pulls/${PR_NUMBER}" > /tmp/osg-pr.json
         gh api "repos/${REPO}/pulls/${PR_NUMBER}/files" --paginate --slurp > /tmp/osg-pages.json
         node -e "const fs=require('fs');const pr=JSON.parse(fs.readFileSync('/tmp/osg-pr.json','utf8'));pr.files=JSON.parse(fs.readFileSync('/tmp/osg-pages.json','utf8')).flat();fs.writeFileSync('/tmp/osg-input.json',JSON.stringify(pr))"
-        # Load config from the BASE branch, never from the PR head: a PR must
+        # Load rules from the BASE branch, never from the PR head: a PR must
         # not be able to disable signals or raise thresholds for itself.
+        # Keep the original extension so the CLI picks YAML vs JSON parsing.
         CONFIG_ARGS=(--no-config)
-        if [ -n "${CONFIG_PATH}" ]; then
+        fetch_config() {
+          local path="$1"
+          dest="/tmp/osg-config.${path##*.}"
           if gh api -H "Accept: application/vnd.github.raw+json" \
-               "repos/${REPO}/contents/${CONFIG_PATH}?ref=${BASE_SHA}" \
-               > /tmp/osg-config.json 2>/tmp/osg-config.err; then
-            CONFIG_ARGS=(--config /tmp/osg-config.json)
+               "repos/${REPO}/contents/${path}?ref=${BASE_SHA}" \
+               > "${dest}" 2>/tmp/osg-config.err; then
+            CONFIG_ARGS=(--config "${dest}")
+            echo "Using rules from ${path} (base branch)."
+            return 0
           elif grep -q "404" /tmp/osg-config.err; then
-            echo "No ${CONFIG_PATH} on base branch; using defaults."
+            return 1
           else
-            echo "::error::Failed to fetch config ${CONFIG_PATH} from base branch:"
+            echo "::error::Failed to fetch config ${path} from base branch:"
             cat /tmp/osg-config.err
             exit 2
           fi
+        }
+        if [ "${CONFIG_PATH}" = "none" ]; then
+          echo "Config loading disabled (config: none); using defaults."
+        elif [ -n "${CONFIG_PATH}" ]; then
+          fetch_config "${CONFIG_PATH}" || echo "No ${CONFIG_PATH} on base branch; using defaults."
+        else
+          fetch_config ".signal-gate.yml" || fetch_config ".oss-signal-gate.json" \
+            || echo "No .signal-gate.yml / .oss-signal-gate.json on base branch; using defaults."
         fi
-        # Always write the card to the step summary first, then propagate the
-        # exit code so fail-on really fails the job (1 = gate tripped,
-        # 2 = bad input/config).
+        # Write the card to the step summary first (the only output surface),
+        # then propagate the exit code so fail-on really fails the job
+        # (1 = gate tripped, 2 = bad input/config).
         set +e
         node "${{ github.action_path }}/dist/src/cli.js" /tmp/osg-input.json \
-          --fail-on "${FAIL_ON}" "${CONFIG_ARGS[@]}" \
-          > /tmp/osg-card.md 2>/tmp/osg-cli.err
+          --format "${FORMAT}" --fail-on "${FAIL_ON}" "${CONFIG_ARGS[@]}" \
+          > /tmp/osg-card.out 2>/tmp/osg-cli.err
         code=$?
         set -e
-        cat /tmp/osg-card.md >> "$GITHUB_STEP_SUMMARY"
+        if [ "${FORMAT}" = "json" ] && [ "${code}" -ne 2 ]; then
+          {
+            echo "## 🛡️ OSS Signal Gate (JSON)"
+            echo ""
+            echo '```json'
+            cat /tmp/osg-card.out
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+        else
+          cat /tmp/osg-card.out >> "$GITHUB_STEP_SUMMARY"
+        fi
         if [ -s /tmp/osg-cli.err ]; then
           cat /tmp/osg-cli.err >&2
           if [ "$code" -eq 2 ]; then

@@ -1,0 +1,4 @@
+# Dogfooding: this repo's own rules (read from the base branch by the Action).
+newcomer_friendly: true
+ignore_paths:
+  - "dist/**"
