@@ -1,0 +1,18 @@
+{
+  "title": "Fix off-by-one in pagination cursor when page size is 1",
+  "body": "Fixes #482.\n\n## Problem\nWhen `pageSize=1`, the cursor calculation skipped the first item because the offset was incremented before the slice.\n\n## Change\n- Adjust cursor offset calculation in `src/pagination/cursor.ts`\n- Add regression test in `src/pagination/cursor.test.ts`\n\n## Verification\n- `npm test -- cursor.test.ts`\n- `npm run lint`\n- Manually verified with `pageSize=1` and `pageSize=25`",
+  "files": [
+    {
+      "filename": "src/pagination/cursor.ts",
+      "additions": 6,
+      "deletions": 4,
+      "status": "modified"
+    },
+    {
+      "filename": "src/pagination/cursor.test.ts",
+      "additions": 28,
+      "deletions": 0,
+      "status": "modified"
+    }
+  ]
+}

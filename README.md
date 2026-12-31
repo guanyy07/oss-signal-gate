@@ -1,0 +1,279 @@
+# OSS Signal Gate
+
+[![CI](https://github.com/guanyy07/oss-signal-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/guanyy07/oss-signal-gate/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/oss-signal-gate.svg)](https://www.npmjs.com/package/oss-signal-gate)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](package.json)
+
+**Explainable PR signals for maintainers drowning in low-effort PRs.**
+
+AI made opening a PR nearly free; reviewing one is not. Signal Gate does
+**not** guess "was this written by AI?" with a black-box model. It computes
+deterministic, explainable signals from the PR's title, description, and file
+list, and renders a maintainer-attention card into the job summary:
+
+- 🚨 Very large diff (generated/lock/snapshot files excluded first)
+- ⚠️ Code changed but no tests touched
+- ⚠️ Empty or near-empty PR description (untouched templates count as empty)
+- ⚠️ CI/workflow files changed
+- ℹ️ Vague title, tests-only change, binary files, heavy deletions, and more
+
+No single magic score, no auto-close, no auto-label, no hard CI gate by
+default. Every signal shows its evidence (the measured value vs. the
+threshold, the offending filenames) so a maintainer can agree or dismiss it
+in seconds. Signals are prompts for a human look, not a verdict — that is
+how you avoid false-positive drama with first-time contributors.
+
+Zero runtime dependencies. TypeScript, Node ≥ 20.
+
+## Quick start (GitHub Action)
+
+Add `.github/workflows/signal-gate.yml` to your repository:
+
+```yaml
+name: Signal Gate
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: guanyy07/oss-signal-gate@v0
+        with:
+          fail-on: never   # alert | warn | never — start with never
+```
+
+No checkout step is needed. The card lands in the job summary. The action
+only reads PR metadata through the API; it never uses `pull_request_target`
+and never executes PR code, so fork PRs are safe with read-only permissions.
+
+**Rollout advice:** run with `fail-on: never` for a week or two and read the
+cards. Tune thresholds / disable noisy signals (see Configuration), and only
+then consider `fail-on: alert` or `warn`. False-positive annoyance on healthy
+PRs is the #1 reason maintainers drop triage tools.
+
+### Action inputs
+
+| Input | Default | Description |
+|---|---|---|
+| `fail-on` | `never` | Fail the job when a signal at or above this severity fires: `alert`, `warn`, or `never`. The card is always written to the step summary first. |
+| `config` | `.oss-signal-gate.json` | Config path in your repo, loaded from the PR's **base branch** so a PR cannot weaken its own gate. Empty string disables config loading. Missing file on the base branch → defaults. |
+
+## Quick start (CLI)
+
+```bash
+npx oss-signal-gate pr.json                  # Markdown card
+npx oss-signal-gate pr.json --format json    # machine-readable analysis
+cat pr.json | npx oss-signal-gate - --fail-on alert
+npx oss-signal-gate pr.json --config .oss-signal-gate.json
+npx oss-signal-gate --help
+```
+
+Input mirrors the GitHub API — extra fields are ignored, `body` may be `null`:
+
+```json
+{
+  "title": "fix: parser edge case in empty input",
+  "body": "Fixes #12. Verified with npm test.",
+  "files": [
+    { "filename": "src/parse.ts", "additions": 10, "deletions": 2 },
+    { "filename": "test/parse.test.ts", "additions": 20, "deletions": 0 }
+  ]
+}
+```
+
+You can produce this shape for any real PR with the `gh` CLI:
+
+```bash
+gh api repos/OWNER/REPO/pulls/123 > pr.json
+gh api repos/OWNER/REPO/pulls/123/files --paginate --slurp > pages.json
+node -e "const fs=require('fs');const pr=JSON.parse(fs.readFileSync('pr.json'));pr.files=JSON.parse(fs.readFileSync('pages.json')).flat();fs.writeFileSync('input.json',JSON.stringify(pr))"
+npx oss-signal-gate input.json
+```
+
+Exit codes: `0` ok · `1` `--fail-on` severity reached (card still printed) ·
+`2` bad usage, unreadable/invalid input, or invalid config.
+
+Try the bundled examples (see [`examples/`](examples/README.md)):
+
+```bash
+node dist/src/cli.js examples/low-effort-large-pr.json --no-config
+```
+
+## Example card
+
+For [`examples/low-effort-large-pr.json`](examples/low-effort-large-pr.json)
+(a vague 25-file PR with no description, no tests, a workflow change, and a
+binary asset):
+
+```markdown
+## 🛡️ OSS Signal Gate
+
+**Maintainer attention: high** · 25 counted file(s) (+796/-1274), generated/lock/ignored files excluded.
+
+- 🚨 **Very large diff** — 25 counted files, +796/-1274 lines (threshold: >50 files or >2000 lines; generated/lock/ignored files excluded). Consider asking for a split.
+- ⚠️ **Code changed, no tests touched** — 24 code file(s) changed and no test file was added or updated.
+- ⚠️ **CI/workflow files changed** — 1 CI file(s) changed: `.github/workflows/ci.yml`. Workflow changes can alter what runs on every PR — worth a deliberate look.
+- ℹ️ **Binary files changed** — 1 binary file(s): `assets/logo.png`. Binaries cannot be reviewed line-by-line (screenshots/fixtures are often fine).
+- ℹ️ **Vague or very short title** — Title "update stuff" does not say what changed. A specific title helps triage and changelogs.
+- ⚠️ **Missing PR description** — Description is 0 character(s) after stripping template boilerplate (minimum 20); reviewers cannot tell what or why.
+```
+
+A clean PR produces `✅ No signals. Nothing here needs special attention.`
+
+"Maintainer attention" (`low` / `medium` / `high`) is a triage hint derived
+from signal severities (any alert, or ≥2 warnings → `high`; one warning →
+`medium`). It is deliberately coarse — there is no 0–100 score to game or
+argue about.
+
+## Signals
+
+| ID | Severity | Trigger |
+|---|---|---|
+| `huge-diff` | 🚨 alert | Counted files/lines exceed the `huge` threshold (default >50 files or >2000 lines). Suppresses `large-diff`. |
+| `large-diff` | ⚠️ warn | Counted files/lines exceed the `large` threshold (default >20 files or >800 lines). |
+| `code-without-tests` | ⚠️ warn | ≥1 code file changed, no test file touched. Skipped when `requireTests: false`. |
+| `empty-description` | ⚠️ warn | Body shorter than `minBodyLength` (default 20) after stripping HTML comments, headings, and empty checkboxes. |
+| `ci-workflow-changed` | ⚠️ warn | `.github/workflows/**`, `.github/actions/**`, `.gitlab-ci.yml`, `.circleci/**`, `azure-pipelines.yml`, `Jenkinsfile`, or `.travis.yml` changed. |
+| `files-truncated` | ⚠️ warn | PR's `changed_files` exceeds the listed files (GitHub caps the files API at 3,000), so size signals are a lower bound. |
+| `binary-files` | ℹ️ info / ⚠️ warn | Binary-extension files changed. Info for media/docs assets; warn for executables/archives (`.exe`, `.dll`, `.so`, `.zip`, `.wasm`, …). |
+| `vague-title` | ℹ️ info | Title is only generic words ("update stuff") or shorter than `minTitleLength` (default 10) after stripping a conventional-commit prefix. `Fix #123` and version bumps are exempt. |
+| `tests-only` | ℹ️ info | Every counted file is a test/fixture. Usually a quick review. |
+| `generated-heavy` | ℹ️ info | ≥80% of changed lines (and ≥500 lines) are generated/lock/snapshot churn, excluded from size signals. |
+| `heavy-deletions` | ℹ️ info | ≥200 counted deletions and deletions ≥ 4× additions. Often healthy dead-code removal — confirming intent. |
+| `no-verification` | ℹ️ info | Description never mentions testing/verification/repro (incl. 测试/验证）. |
+| `no-linked-issue` | ℹ️ info | No `#123`, issue URL, or fixes/closes/resolves reference in the description. |
+| `docs-only-fix` | ℹ️ info | Only documentation changed but the title says "fix". Often legitimate. |
+
+Notes:
+
+- "Counted" files exclude generated/lock/snapshot files (`package-lock.json`,
+  `yarn.lock`, `Cargo.lock`, `go.sum`, `*.snap`, `vendor/`, `generated/`, …)
+  and anything matching your `ignorePaths`.
+- Bot PRs (GitHub `type: "Bot"` or a `[bot]` login, e.g. Dependabot) skip the
+  title/description signals but still get size/CI/binary signals.
+- Every signal can be turned off individually via `disableSignals`.
+
+## Configuration
+
+Create `.oss-signal-gate.json` in your repo root (all fields optional):
+
+```json
+{
+  "thresholds": {
+    "large": { "files": 20, "lines": 800 },
+    "huge": { "files": 50, "lines": 2000 }
+  },
+  "ignorePaths": ["dist/**", "build/**", "**/*.snap"],
+  "disableSignals": ["no-linked-issue"],
+  "requireTests": true,
+  "minTitleLength": 10,
+  "minBodyLength": 20
+}
+```
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `thresholds.large.files` / `.lines` | positive int | `20` / `800` | `large-diff` fires above either value. |
+| `thresholds.huge.files` / `.lines` | positive int | `50` / `2000` | `huge-diff` fires above either value. Must exceed the `large` values. |
+| `ignorePaths` | string[] | `[]` | Globs excluded from counted stats **and** every file-based signal (so ignoring `.github/**` also silences `ci-workflow-changed` — deliberately, and safe because the Action reads config from the base branch). |
+| `disableSignals` | string[] | `[]` | Signal IDs to never emit. Unknown IDs are a config error. |
+| `requireTests` | boolean | `true` | `false` disables `code-without-tests` (equivalent to listing it in `disableSignals`). |
+| `minTitleLength` | int 0–200 | `10` | Minimum specific-title length for `vague-title`. |
+| `minBodyLength` | int 0–10000 | `20` | Minimum description length for `empty-description`. |
+
+Partial configs merge over the defaults field-by-field. Validation is
+strict: unknown keys, unknown signal IDs, non-integer or inverted thresholds
+are errors (CLI exit 2), never silently ignored — a typo like
+`disabelSignals` must not leave a noisy signal running.
+
+**Glob dialect:** `**` matches any characters including `/` (`**/` also
+matches zero directories), `*` matches any characters except `/`, `?` matches
+one character except `/`. A pattern with no `/` matches the basename at any
+depth (`*.snap`). Matching is case-sensitive, paths use `/`, and dotfiles
+match (`.github/**` works).
+
+**Where config is read from:** the CLI auto-loads `./.oss-signal-gate.json`
+unless `--config` or `--no-config` is given. The GitHub Action loads the
+config from the PR's **base branch** via the API — never from the PR head —
+so contributors cannot disable signals or raise thresholds for their own PR.
+
+## Library usage
+
+```ts
+import { analyzePr, renderCard } from "oss-signal-gate";
+
+const analysis = analyzePr(pr, { thresholds: { large: { files: 10, lines: 400 } } });
+console.log(analysis.attention, analysis.signals);
+console.log(renderCard(pr, analysis));
+```
+
+## Design principles
+
+**Why no AI detection?** "Was this written by an AI?" is the wrong question,
+and answering it is a losing game: detectors are unreliable, trivially
+evaded, biased against non-native speakers, and put maintainers in the
+position of accusing contributors based on a probability. The real cost
+driver is review effort, and review effort has deterministic, observable
+proxies: diff size, missing tests, missing description, workflow changes.
+Those are what Signal Gate measures — each one explainable, each one
+dismissible, none of them a claim about who or what wrote the code.
+
+- **Deterministic:** same input → same card, forever. No model, no network,
+  no randomness in the analysis path.
+- **Explainable:** every signal states its evidence and threshold.
+- **No verdict:** no single score, no auto-close, no auto-label. A human
+  decides; the tool just points at where to look first.
+- **Fork-safe by construction:** read-only API access, `pull_request` only,
+  config from the base branch, PR code is never executed.
+- **Zero runtime dependencies:** small enough to audit in one sitting.
+
+## FAQ
+
+**Will this block my contributors' PRs?**
+Not unless you ask it to. The default `fail-on: never` only writes a card to
+the job summary. Even with `fail-on`, nothing is closed or labelled.
+
+**Why is there no PR comment?**
+Commenting on fork PRs requires write permissions, which usually means
+`pull_request_target` — a well-known footgun. The job summary needs no write
+access at all. A sticky-comment mode via an artifact + privileged comment job
+is on the roadmap.
+
+**My repo legitimately has huge PRs (generated code, vendoring, …).**
+Add those paths to `ignorePaths`, raise the thresholds, or disable the size
+signals. Generated/lock/snapshot files are already excluded by default.
+
+**A signal is wrong for our project. How do I silence just that one?**
+Add its ID to `disableSignals` in `.oss-signal-gate.json`. If it's wrong for
+everyone, please open an issue with the PR shape that triggered it.
+
+**Does it phone home / send my PR data anywhere?**
+No. The CLI is fully offline. The Action talks only to the GitHub API for
+your own repository, using the workflow's read-only token.
+
+**What about monorepos where tests live elsewhere?**
+Test detection covers `test/`, `tests/`, `__tests__/`, `spec/`, fixtures, and
+`*.test.*` / `*.spec.*` / `*_test.*` files. If your layout differs, set
+`requireTests: false` or disable `code-without-tests` for now.
+
+## Roadmap
+
+- [ ] Sticky PR comment via artifact + privileged comment job
+- [ ] `.gitattributes` `linguist-generated` awareness
+- [ ] Contributor-history signals (first PR, prior merged PRs)
+- [ ] False-positive benchmark set from real OSS repos
+- [ ] Repo constraint checks (CODEOWNERS paths, forbidden dirs)
+- [ ] Per-path thresholds for monorepos
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports with a minimal PR JSON
+that reproduces a wrong signal are especially welcome — see `examples/` for
+the shape.
+
+## License
+
+MIT

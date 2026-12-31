@@ -1,0 +1,12 @@
+{
+  "title": "Fix typo in README installation section",
+  "body": "Corrects 'instalation' to 'installation' in the README quick start section. Verified by rendering the README locally. No code changes.",
+  "files": [
+    {
+      "filename": "README.md",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+    }
+  ]
+}

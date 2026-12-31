@@ -1,0 +1,86 @@
+name: OSS Signal Gate
+description: >-
+  Explainable, deterministic PR signals for maintainers. Read-only and
+  fork-safe: never executes PR code, no AI-detection guessing, no auto-close.
+inputs:
+  fail-on:
+    description: "Fail the check on: alert | warn | never"
+    required: false
+    default: "never"
+  config:
+    description: >-
+      Path to the config file in the repository (loaded from the PR's base
+      branch, so a PR cannot weaken its own gate). Set to an empty string
+      to disable config loading. If the file does not exist on the base
+      branch, defaults are used.
+    required: false
+    default: ".oss-signal-gate.json"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - name: Build signal gate
+      shell: bash
+      run: |
+        cd "${{ github.action_path }}"
+        npm ci --ignore-scripts
+        npm run build
+    - name: Analyze PR (read-only, fork-safe)
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        CONFIG_PATH: ${{ inputs.config }}
+      run: |
+        set -uo pipefail
+        # Fetch PR metadata and the full file list. --paginate --slurp wraps
+        # each page in an outer array; without --slurp, gh concatenates one
+        # JSON array per page and JSON.parse fails on PRs over 100 files.
+        gh api "repos/${REPO}/pulls/${PR_NUMBER}" > /tmp/osg-pr.json
+        gh api "repos/${REPO}/pulls/${PR_NUMBER}/files" --paginate --slurp > /tmp/osg-pages.json
+        node -e "const fs=require('fs');const pr=JSON.parse(fs.readFileSync('/tmp/osg-pr.json','utf8'));pr.files=JSON.parse(fs.readFileSync('/tmp/osg-pages.json','utf8')).flat();fs.writeFileSync('/tmp/osg-input.json',JSON.stringify(pr))"
+        # Load config from the BASE branch, never from the PR head: a PR must
+        # not be able to disable signals or raise thresholds for itself.
+        CONFIG_ARGS=(--no-config)
+        if [ -n "${CONFIG_PATH}" ]; then
+          if gh api -H "Accept: application/vnd.github.raw+json" \
+               "repos/${REPO}/contents/${CONFIG_PATH}?ref=${BASE_SHA}" \
+               > /tmp/osg-config.json 2>/tmp/osg-config.err; then
+            CONFIG_ARGS=(--config /tmp/osg-config.json)
+          elif grep -q "404" /tmp/osg-config.err; then
+            echo "No ${CONFIG_PATH} on base branch; using defaults."
+          else
+            echo "::error::Failed to fetch config ${CONFIG_PATH} from base branch:"
+            cat /tmp/osg-config.err
+            exit 2
+          fi
+        fi
+        # Always write the card to the step summary first, then propagate the
+        # exit code so fail-on really fails the job (1 = gate tripped,
+        # 2 = bad input/config).
+        set +e
+        node "${{ github.action_path }}/dist/src/cli.js" /tmp/osg-input.json \
+          --fail-on "${FAIL_ON}" "${CONFIG_ARGS[@]}" \
+          > /tmp/osg-card.md 2>/tmp/osg-cli.err
+        code=$?
+        set -e
+        cat /tmp/osg-card.md >> "$GITHUB_STEP_SUMMARY"
+        if [ -s /tmp/osg-cli.err ]; then
+          cat /tmp/osg-cli.err >&2
+          if [ "$code" -eq 2 ]; then
+            {
+              echo "## OSS Signal Gate"
+              echo ""
+              echo "Configuration/input error (exit 2):"
+              echo '```'
+              cat /tmp/osg-cli.err
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+        fi
+        exit "$code"

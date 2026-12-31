@@ -1,0 +1,23 @@
+{
+  "thresholds": {
+    "large": {
+      "files": 20,
+      "lines": 800
+    },
+    "huge": {
+      "files": 50,
+      "lines": 2000
+    }
+  },
+  "ignorePaths": [
+    "dist/**",
+    "build/**",
+    "**/*.snap"
+  ],
+  "disableSignals": [
+    "no-linked-issue"
+  ],
+  "requireTests": true,
+  "minTitleLength": 10,
+  "minBodyLength": 20
+}

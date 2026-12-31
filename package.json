@@ -1,0 +1,54 @@
+{
+  "name": "oss-signal-gate",
+  "version": "0.1.0",
+  "description": "Explainable, deterministic PR signals for maintainers. No LLM guessing, no auto-close.",
+  "type": "module",
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
+    }
+  },
+  "bin": {
+    "oss-signal-gate": "dist/src/cli.js"
+  },
+  "files": [
+    "dist",
+    "!dist/test",
+    "action.yml"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test \"dist/test/*.test.js\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "github-action",
+    "pull-request",
+    "code-review",
+    "maintainer",
+    "triage",
+    "ci",
+    "pr-signals",
+    "oss"
+  ],
+  "homepage": "https://github.com/guanyy07/oss-signal-gate#readme",
+  "bugs": {
+    "url": "https://github.com/guanyy07/oss-signal-gate/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/guanyy07/oss-signal-gate.git"
+  },
+  "author": "guanyy07",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "typescript": "^5.5.0"
+  }
+}

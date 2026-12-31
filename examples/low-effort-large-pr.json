@@ -1,0 +1,156 @@
+{
+  "title": "update stuff",
+  "body": "",
+  "files": [
+    {
+      "filename": "src/app/index.ts",
+      "additions": 12,
+      "deletions": 8,
+      "status": "modified"
+    },
+    {
+      "filename": "src/app/router.ts",
+      "additions": 40,
+      "deletions": 35,
+      "status": "modified"
+    },
+    {
+      "filename": "src/app/store.ts",
+      "additions": 55,
+      "deletions": 60,
+      "status": "modified"
+    },
+    {
+      "filename": "src/auth/session.ts",
+      "additions": 18,
+      "deletions": 22,
+      "status": "modified"
+    },
+    {
+      "filename": "src/auth/guards.ts",
+      "additions": 9,
+      "deletions": 14,
+      "status": "modified"
+    },
+    {
+      "filename": "src/components/Header.tsx",
+      "additions": 30,
+      "deletions": 28,
+      "status": "modified"
+    },
+    {
+      "filename": "src/components/Sidebar.tsx",
+      "additions": 44,
+      "deletions": 51,
+      "status": "modified"
+    },
+    {
+      "filename": "src/components/Modal.tsx",
+      "additions": 21,
+      "deletions": 19,
+      "status": "modified"
+    },
+    {
+      "filename": "src/components/Table.tsx",
+      "additions": 67,
+      "deletions": 72,
+      "status": "modified"
+    },
+    {
+      "filename": "src/hooks/useAuth.ts",
+      "additions": 15,
+      "deletions": 17,
+      "status": "modified"
+    },
+    {
+      "filename": "src/hooks/useFetch.ts",
+      "additions": 23,
+      "deletions": 26,
+      "status": "modified"
+    },
+    {
+      "filename": "src/lib/api.ts",
+      "additions": 38,
+      "deletions": 41,
+      "status": "modified"
+    },
+    {
+      "filename": "src/lib/format.ts",
+      "additions": 11,
+      "deletions": 13,
+      "status": "modified"
+    },
+    {
+      "filename": "src/lib/validate.ts",
+      "additions": 27,
+      "deletions": 30,
+      "status": "modified"
+    },
+    {
+      "filename": "src/pages/Home.tsx",
+      "additions": 52,
+      "deletions": 58,
+      "status": "modified"
+    },
+    {
+      "filename": "src/pages/Settings.tsx",
+      "additions": 33,
+      "deletions": 36,
+      "status": "modified"
+    },
+    {
+      "filename": "src/pages/Profile.tsx",
+      "additions": 29,
+      "deletions": 31,
+      "status": "modified"
+    },
+    {
+      "filename": "src/services/user.ts",
+      "additions": 46,
+      "deletions": 49,
+      "status": "modified"
+    },
+    {
+      "filename": "src/services/billing.ts",
+      "additions": 61,
+      "deletions": 66,
+      "status": "modified"
+    },
+    {
+      "filename": "src/utils/date.ts",
+      "additions": 8,
+      "deletions": 10,
+      "status": "modified"
+    },
+    {
+      "filename": "src/utils/string.ts",
+      "additions": 14,
+      "deletions": 16,
+      "status": "modified"
+    },
+    {
+      "filename": "src/styles/theme.css",
+      "additions": 120,
+      "deletions": 140,
+      "status": "modified"
+    },
+    {
+      "filename": ".github/workflows/ci.yml",
+      "additions": 18,
+      "deletions": 12,
+      "status": "modified"
+    },
+    {
+      "filename": "assets/logo.png",
+      "additions": 0,
+      "deletions": 0,
+      "status": "added"
+    },
+    {
+      "filename": "src/legacy/oldModule.ts",
+      "additions": 5,
+      "deletions": 420,
+      "status": "modified"
+    }
+  ]
+}
