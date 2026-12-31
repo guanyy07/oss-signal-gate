@@ -594,3 +594,107 @@ test("VERSION matches package.json (no hardcoded drift)", async () => {
   ) as { version: string };
   assert.equal(VERSION, pkg.version);
 });
+
+test("asset/binary/data-only PRs do not demand tests; bun.lockb is generated", () => {
+  for (const filename of ["assets/hero.png", "src/logo.svg", "data/table.csv"]) {
+    const got = ids({
+      title: "Add new asset for the landing page",
+      body: goodBody,
+      files: [{ filename, additions: 5, deletions: 0 }],
+    });
+    assert.ok(!got.includes("code-without-tests"), filename);
+  }
+  const lock = analyzePr({
+    title: "chore: update bun lockfile entries",
+    body: goodBody,
+    files: [{ filename: "bun.lockb", additions: 900, deletions: 900 }],
+  });
+  assert.equal(lock.stats.generatedFiles, 1);
+  assert.ok(!lock.signals.some((s) => s.id === "large-diff"));
+});
+
+test("CI precision: workflows README is docs, bitbucket/buildkite count", () => {
+  const readme = ids({
+    title: "docs: explain the workflow setup",
+    body: goodBody,
+    files: [{ filename: ".github/workflows/README.md", additions: 5, deletions: 1 }],
+  });
+  assert.ok(!readme.includes("ci-workflow-changed"));
+  for (const filename of [
+    ".github/workflows/ci.yml", ".github/actions/setup/action.yml",
+    ".github/actions/setup/run.sh", "bitbucket-pipelines.yml",
+    ".buildkite/pipeline.yml", ".gitlab/ci/test.yml",
+  ]) {
+    const got = ids({
+      title: "ci: adjust the pipeline configuration",
+      body: goodBody,
+      files: [{ filename, additions: 5, deletions: 1 }],
+    });
+    assert.ok(got.includes("ci-workflow-changed"), filename);
+  }
+});
+
+test("verification/issue keywords need real content, not substrings", () => {
+  // "latest" contains "test"; "fixes the bug" links no issue.
+  const got = ids({
+    title: "Update the feed ordering logic",
+    body: "This uses the latest ordering and fixes the bug for all users everywhere.",
+    files: [{ filename: "src/a.ts", additions: 5, deletions: 1 }],
+  });
+  assert.ok(got.includes("no-verification"));
+  assert.ok(got.includes("no-linked-issue"));
+  const linked = ids({
+    title: "Update the feed ordering logic",
+    body: "Closes GH-123. Tested manually against the staging environment.",
+    files: [{ filename: "src/a.ts", additions: 5, deletions: 1 }],
+  });
+  assert.ok(!linked.includes("no-linked-issue"));
+  assert.ok(!linked.includes("no-verification"));
+});
+
+test("untouched template checkboxes are boilerplate; checked boxes count", () => {
+  const untouched = ids({
+    title: "Update the feed ordering logic",
+    body: "## Checklist\n- [ ] I have tested this change thoroughly\n- [ ] I have updated the documentation accordingly",
+    files: [{ filename: "src/a.ts", additions: 5, deletions: 1 }],
+  });
+  assert.ok(untouched.includes("empty-description"));
+  assert.equal(stripTemplate("- [x] Tested on staging"), "- [x] Tested on staging");
+});
+
+test("glob matching does not backtrack exponentially", () => {
+  const started = Date.now();
+  assert.equal(matchGlob("a*a*a*a*a*a*a*a*b", "a".repeat(60)), false);
+  assert.ok(matchGlob("a/**/b.ts", "a/b.ts"));
+  assert.ok(matchGlob("a/**/b.ts", "a/x/y/b.ts"));
+  assert.ok(!matchGlob("a/**/b.ts", "a/x/y/c.ts"));
+  assert.ok(matchGlob("src/?.ts", "src/a.ts"));
+  assert.ok(!matchGlob("src/?.ts", "src/ab.ts"));
+  assert.ok(Date.now() - started < 1000, "glob match must be polynomial");
+});
+
+test("non-finite line counts are clamped; maintenance titles skip nagging", () => {
+  const a = analyzePr({
+    title: "feat: add the new cache layer here",
+    body: goodBody,
+    files: [{ filename: "src/a.ts", additions: Infinity, deletions: NaN }],
+  });
+  assert.equal(a.stats.additions, 0);
+  assert.equal(a.stats.deletions, 0);
+  for (const title of ['Revert "feat: add cache layer"', "Merge branch 'main' into feat", "chore(release): v1.2.3"]) {
+    const got = ids({
+      title, body: "",
+      files: [{ filename: "src/a.ts", additions: 1, deletions: 5 }],
+    });
+    assert.ok(!got.includes("empty-description"), title);
+  }
+  // Self-hosted automation under a plain User account is still a bot.
+  const bot = ids({
+    title: "Update dependency foo to v2",
+    body: "",
+    user: { login: "renovate-bot", type: "User" },
+    files: [{ filename: "package.json", additions: 1, deletions: 1 }],
+  });
+  assert.ok(!bot.includes("empty-description"));
+  assert.ok(!bot.includes("deps-changed"));
+});

@@ -173,35 +173,58 @@ export function resolveConfig(input?: unknown): SignalGateConfig {
  * A pattern with no `/` matches the basename at any depth, so `*.snap`
  * works as expected. Matching is case-sensitive; paths use `/`.
  */
-/** Compile a glob once; hot paths (ignorePaths over thousands of files) reuse it. */
+/**
+ * Compile a glob once; hot paths (ignorePaths over thousands of files) reuse it.
+ * Matching is a dynamic-programming wildcard match, NOT a translated regex:
+ * patterns like `a*a*a*a*b` against a long filename backtrack exponentially
+ * as a regex (measured >1s for 40 chars), and ignorePaths is config an
+ * attacker-controlled PR could influence in some setups. DP is O(tokens x
+ * path length) with no backtracking blowup.
+ */
+type GlobToken =
+  | { kind: "lit"; ch: string }
+  | { kind: "star" }        // *   any chars except /
+  | { kind: "any" }         // **  any chars including /
+  | { kind: "dirs" }        // **/ zero or more leading directories
+  | { kind: "q" };          // ?   one char except /
 export function compileGlob(pattern: string): (path: string) => boolean {
   const pat = pattern.endsWith("/") ? `${pattern}**` : pattern;
   const basenameOnly = !pat.includes("/");
-  let re = "^";
+  const tokens: GlobToken[] = [];
   for (let i = 0; i < pat.length; i++) {
     const c = pat[i];
     if (c === "*") {
       if (pat[i + 1] === "*") {
-        // `**/` matches zero or more leading directories.
-        if (pat[i + 2] === "/") {
-          re += "(?:.*/)?";
-          i += 2;
-        } else {
-          re += ".*";
-          i += 1;
-        }
-      } else {
-        re += "[^/]*";
-      }
-    } else if (c === "?") {
-      re += "[^/]";
-    } else {
-      re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-    }
+        if (pat[i + 2] === "/") { tokens.push({ kind: "dirs" }); i += 2; }
+        else { tokens.push({ kind: "any" }); i += 1; }
+      } else tokens.push({ kind: "star" });
+    } else if (c === "?") tokens.push({ kind: "q" });
+    else tokens.push({ kind: "lit", ch: c });
   }
-  const regex = new RegExp(`${re}$`);
-  return (path: string) =>
-    regex.test(basenameOnly ? (path.split("/").pop() ?? path) : path);
+  return (path: string) => {
+    const target = basenameOnly ? (path.split("/").pop() ?? path) : path;
+    // prev[j] = tokens processed so far match target.slice(0, j)
+    let prev = new Array<boolean>(target.length + 1).fill(false);
+    prev[0] = true;
+    for (const tok of tokens) {
+      const cur = new Array<boolean>(target.length + 1).fill(false);
+      // prevPrefix[j] = any prev[k] for k <= j (for the `dirs` token).
+      const prevPrefix = new Array<boolean>(target.length + 1).fill(false);
+      for (let j = 0; j <= target.length; j++)
+        prevPrefix[j] = prev[j] || (j > 0 && prevPrefix[j - 1]);
+      for (let j = 0; j <= target.length; j++) {
+        if (tok.kind === "lit") cur[j] = j > 0 && prev[j - 1] && target[j - 1] === tok.ch;
+        else if (tok.kind === "q") cur[j] = j > 0 && prev[j - 1] && target[j - 1] !== "/";
+        else if (tok.kind === "star")
+          cur[j] = prev[j] || (j > 0 && cur[j - 1] && target[j - 1] !== "/");
+        else if (tok.kind === "any") cur[j] = prev[j] || (j > 0 && cur[j - 1]);
+        else // dirs: match empty, or consume up to and including a /
+          cur[j] = prev[j] || (j > 0 && target[j - 1] === "/" && prevPrefix[j - 1]);
+      }
+      prev = cur;
+    }
+    return prev[target.length];
+  };
 }
 
 export function matchGlob(pattern: string, path: string): boolean {
@@ -226,7 +249,7 @@ export interface Analysis {
 }
 
 const GENERATED =
-  /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock|poetry\.lock)$|\.lock$|\.snap$|(^|\/)(vendor|generated|__generated__|__snapshots__)\/|\.pb\.go$|_generated\.[a-z]+$|zz_generated\./;
+  /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock|poetry\.lock)$|\.lock$|(^|\/)bun\.lockb$|\.snap$|(^|\/)(vendor|generated|__generated__|__snapshots__)\/|\.pb\.go$|_generated\.[a-z]+$|zz_generated\./;
 // Note: *.min.js is deliberately NOT generated — a minified-only change with
 // no source change is exactly where a backdoor would hide; it counts as code.
 const TEST_FILE =
@@ -241,9 +264,14 @@ const INFRA_FILE =
 const TYPES_FILE = /\.d\.ts$|\.pyi$/i;
 const CONFIG_FILE =
   /\.(json|ya?ml|toml|ini|cfg|properties)$|(^|\/)\.[a-z]+rc|(^|\/)[^/]+\.config\.(js|ts|mjs|cjs)$|(^|\/)\.(eslintignore|prettierignore|npmrc|nvmrc|node-version)$/i;
-const CI_FILE = /^\.github\/(workflows|actions)\//i;
+// Only .yml/.yaml directly under workflows/ actually runs on GitHub; a
+// README there is documentation, not a workflow change. Composite-action
+// directories (.github/actions/**) count except their docs.
+const CI_FILE = /^\.github\/workflows\/[^/]+\.ya?ml$/i;
+const CI_ACTION_FILE = /^\.github\/actions\//i;
+const DOC_EXT = /\.(md|mdx|rst|txt|adoc)$/i;
 const CI_FILE_ALT =
-  /(^|\/)(\.gitlab-ci\.yml|azure-pipelines\.ya?ml|Jenkinsfile|\.travis\.yml|renovate\.json)$|(^|\/)\.circleci\/|(^|\/)\.github\/(dependabot|renovate)\.ya?ml$/i;
+  /(^|\/)(\.gitlab-ci\.yml|azure-pipelines\.ya?ml|bitbucket-pipelines\.ya?ml|Jenkinsfile|\.travis\.yml|renovate\.json)$|(^|\/)(\.circleci|\.buildkite|\.gitlab\/ci)\/.*\.ya?ml$|(^|\/)\.github\/(dependabot|renovate)\.ya?ml$/i;
 const BINARY_EXT =
   /\.(png|jpe?g|gif|webp|avif|ico|pdf|zip|tar|gz|tgz|bz2|xz|7z|rar|exe|dll|so|dylib|bin|jar|war|class|wasm|mp3|mp4|mov|woff2?|ttf|otf|eot|parquet|onnx|pyc)$/i;
 const EXECUTABLE_EXT = /\.(exe|dll|so|dylib|bin|jar|war|class|wasm|zip|tar|gz|tgz|7z|rar)$/i;
@@ -266,7 +294,8 @@ export function isGenerated(filename: string): boolean {
   return GENERATED.test(filename);
 }
 export function isCiFile(filename: string): boolean {
-  return CI_FILE.test(filename) || CI_FILE_ALT.test(filename);
+  if (CI_FILE.test(filename) || CI_FILE_ALT.test(filename)) return true;
+  return CI_ACTION_FILE.test(filename) && !DOC_EXT.test(filename);
 }
 export function isBinaryFile(filename: string): boolean {
   return BINARY_EXT.test(filename);
@@ -281,7 +310,10 @@ export function stripTemplate(body: string): string {
     .filter((line) => {
       const t = line.trim();
       if (/^#{1,6}\s/.test(t)) return false; // headings alone are not content
-      if (/^[-*]\s*\[[ xX]\]\s*$/.test(t)) return false; // empty checkbox
+      // Unchecked checkbox lines are untouched template boilerplate, with
+      // or without a label ("- [ ] I have tested this"); a checked box is
+      // an assertion the author actually made, so it stays.
+      if (/^[-*]\s*\[ \]/.test(t)) return false;
       return true;
     })
     .join("\n")
@@ -308,9 +340,16 @@ function isVagueTitle(title: string, minLength: number): boolean {
   return stripped.length < minLength;
 }
 
+const KNOWN_BOT_LOGINS = new Set([
+  "dependabot", "renovate-bot", "github-actions", "greenkeeper",
+  "snyk-bot", "imgbot", "allcontributors", "codecov", "coveralls",
+]);
 function isBot(pr: PullRequestInput): boolean {
-  const login = pr.user?.login ?? "";
-  return pr.user?.type === "Bot" || login.endsWith("[bot]");
+  const login = (pr.user?.login ?? "").toLowerCase();
+  // Self-hosted automation often runs under a plain User account (PAT):
+  // dependabot/renovate without the [bot] suffix is still a bot PR.
+  return pr.user?.type?.toLowerCase() === "bot" || login.endsWith("[bot]") ||
+    KNOWN_BOT_LOGINS.has(login);
 }
 
 /** Titles/filenames are attacker-controlled text rendered into Markdown. */
@@ -334,8 +373,11 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
   const allFiles = (Array.isArray(pr?.files) ? pr.files : []).filter(
     (f) => f && typeof f.filename === "string" && f.filename !== "",
   );
-  const lines = (f: PrFile) =>
-    Math.max(0, f.additions || 0) + Math.max(0, f.deletions || 0);
+  // Library callers can pass NaN/Infinity/negatives (the CLI validates):
+  // clamp to finite non-negative so stats never serialise as null and
+  // ratios never become NaN.
+  const num = (v: number) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, v) : 0);
+  const lines = (f: PrFile) => num(f.additions) + num(f.deletions);
   const ignoreMatchers = cfg.ignorePaths.map(compileGlob);
   const ignoredSet = new Set(allFiles.filter((f) => ignoreMatchers.some((m) => m(f.filename))));
   const ignored = [...ignoredSet];
@@ -348,8 +390,8 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
   const renamed = visible.filter(isPureRename);
   const counted = visible.filter((f) => !GENERATED.test(f.filename) && !isPureRename(f));
 
-  const additions = counted.reduce((s, f) => s + Math.max(0, f.additions || 0), 0);
-  const deletions = counted.reduce((s, f) => s + Math.max(0, f.deletions || 0), 0);
+  const additions = counted.reduce((s, f) => s + num(f.additions), 0);
+  const deletions = counted.reduce((s, f) => s + num(f.deletions), 0);
   const categories: Record<string, number> = {};
   const categoryOf = new Map<PrFile, FileCategory>();
   for (const f of counted) {
@@ -365,7 +407,7 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
   const changed = additions + deletions;
   const { large, huge } = cfg.thresholds;
 
-  if (typeof pr.changed_files === "number" && pr.changed_files > allFiles.length)
+  if (typeof pr.changed_files === "number" && Number.isFinite(pr.changed_files) && pr.changed_files > allFiles.length)
     push({
       id: "files-truncated",
       severity: "warn",
@@ -390,8 +432,12 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
 
   const testCount = categories.test ?? 0;
   // Deleting code does not need new tests; only surviving/added code does.
+  // Binary/asset/data files (screenshot, icon, CSV) are not code that
+  // needs tests; counting them made asset-only PRs warn spuriously.
+  const ASSET_EXT = /\.(svg|csv|tsv)$/i;
   const liveCodeCount = counted.filter(
-    (f) => categoryOf.get(f) === "code" && f.status !== "removed",
+    (f) => categoryOf.get(f) === "code" && f.status !== "removed" &&
+      !isBinaryFile(f.filename) && !ASSET_EXT.test(f.filename),
   ).length;
   if (cfg.requireTests && liveCodeCount > 0 && testCount === 0)
     push({
@@ -467,25 +513,34 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
       id: "vague-title",
       severity: "info",
       title: "Vague or very short title",
-      detail: `Title "${sanitizeInline(title)}" does not say what changed. A specific title helps triage and changelogs.`,
+      detail: `Title \`${sanitizeInline(title)}\` does not say what changed. A specific title helps triage and changelogs.`,
     });
 
   const docsOnly = counted.length > 0 && counted.every((f) => categoryOf.get(f) === "docs");
   const ciOnly = counted.length > 0 && counted.every((f) => isCiFile(f.filename));
   // Issue references live in titles too (Django: "Refs #33718 -- ..."),
   // and in trailers / external trackers, not only in the body.
+  // A bare keyword is not a reference: "this fixes the bug" links nothing.
+  // The keyword must be followed by an actual target (#123, a URL, or
+  // owner/repo#123); GH-123 is a GitHub autolink reference.
   const ISSUE_REF =
-    /#\d+|https?:\/\/\S+\/(issues|pull)\/\d+|\b(fixes|closes|resolves|refs|backport-of)\b:?|https?:\/\/\S*(jira|linear\.app|bugzilla|trac)\S*/i;
+    /#\d+|\bGH-\d+\b|https?:\/\/\S+\/(issues|pull)\/\d+|\b(fixes|closes|resolves|refs?|backport-of)\b\s*:?\s*(#\d+|https?:\/\/\S+|[\w.-]+\/[\w.-]+#\d+)|https?:\/\/\S*(jira|linear\.app|bugzilla|trac)\S*/i;
   const hasIssueRef = ISSUE_REF.test(title) || ISSUE_REF.test(body);
 
   // Nothing counted (lockfile/generated/pure-rename only): there is no
   // reviewable change to describe, so body nagging is pure noise.
   const nothingCounted = counted.length === 0 && visible.length > 0;
+  // Revert/merge/release PRs are machine-shaped: GitHub generates the
+  // title (and often an empty/template body), so description nagging is
+  // noise. Risk signals (size, CI, binary) still apply.
+  const maintenanceTitle =
+    /^(revert|merge)\b/i.test(title.trim()) ||
+    /^\w+(\([^)]*\))?!?:\s*v?\d+\.\d+\.\d+/.test(title.trim());
   // CJK carries roughly a word per character; counting raw characters
   // penalises a complete Chinese description for being concise.
   const cjkChars = (body.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) ?? []).length;
   const effectiveBodyLength = body.length + cjkChars;
-  if (!bot && !nothingCounted) {
+  if (!bot && !nothingCounted && !maintenanceTitle) {
     if (effectiveBodyLength < cfg.minBodyLength) {
       // A refs-only body ("refs #24341") plus a specific title is thin but
       // not information-free: info, not warn (vitejs/vite#24383).
@@ -501,7 +556,9 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
       // a bare "screenshot" claim is not — require actual image markup.
       const verified =
         testCount > 0 ||
-        /(test|verif|repro|checked|passing|passes|验证|测试)/i.test(body) ||
+        // Word boundaries: "latest", "contest" and "unchecked" are not
+        // verification notes.
+        /\b(tests?|tested|testing|verif\w*|repro\w*|checked|passing|passes)\b|验证|测试/i.test(body) ||
         /!\[[^\]]*\]\(|user-attachments\//i.test(body);
       if (!verified)
         push({

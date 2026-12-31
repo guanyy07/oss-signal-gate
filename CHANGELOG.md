@@ -18,6 +18,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Concise CJK descriptions count double toward `minBodyLength` instead of
   being judged empty by raw character count.
 - Executables under test/fixture paths are `binary-files` info, not warn.
+- Asset/binary/data-only PRs (screenshot, SVG icon, CSV) no longer warn
+  `code-without-tests`; `bun.lockb` counts as a generated lockfile.
+- `ci-workflow-changed` precision: a README under `.github/workflows/` is
+  docs, not CI (only top-level `.yml`/`.yaml` runs); Bitbucket Pipelines,
+  Buildkite and `.gitlab/ci/` includes now count as CI.
+- "latest"/"unchecked" no longer count as a verification note, and a bare
+  "fixes the bug" no longer counts as a linked issue (the keyword needs a
+  `#123`/URL/`owner/repo#123` target; `GH-123` autolinks count).
+- Untouched template checkboxes (`- [ ] I have tested...`) are boilerplate
+  and no longer make an empty description look filled; checked boxes count.
+- Ignore-glob matching is a polynomial DP match instead of a translated
+  regex: `a*a*a*a*b` against a long filename backtracked exponentially.
+- Non-finite/negative line counts from library callers are clamped instead
+  of poisoning stats; revert/merge/release titles and self-hosted bot
+  accounts (renovate-bot, dependabot as plain users) skip description
+  nagging while keeping risk signals.
 - `VERSION` now matches `package.json` (was stale at 1.0.0); a test pins it.
 
 ### Added
