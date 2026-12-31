@@ -1,7 +1,6 @@
 # OSS Signal Gate
 
 [![CI](https://github.com/guanyy07/oss-signal-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/guanyy07/oss-signal-gate/actions/workflows/ci.yml)
-[![npm version](https://img.shields.io/npm/v/oss-signal-gate.svg)](https://www.npmjs.com/package/oss-signal-gate)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](package.json)
 
@@ -63,12 +62,14 @@ PRs is the #1 reason maintainers drop triage tools.
 
 ## Quick start (CLI)
 
+Not on npm yet — run it straight from GitHub (Node >= 20):
+
 ```bash
-npx oss-signal-gate pr.json                  # Markdown card
-npx oss-signal-gate pr.json --format json    # machine-readable analysis
-cat pr.json | npx oss-signal-gate - --fail-on alert
-npx oss-signal-gate pr.json --config .oss-signal-gate.json
-npx oss-signal-gate --help
+npx github:guanyy07/oss-signal-gate#v1.0.1 pr.json                  # Markdown card
+npx github:guanyy07/oss-signal-gate#v1.0.1 pr.json --format json    # machine-readable analysis
+cat pr.json | npx github:guanyy07/oss-signal-gate#v1.0.1 - --fail-on alert
+npx github:guanyy07/oss-signal-gate#v1.0.1 pr.json --config .oss-signal-gate.json
+npx github:guanyy07/oss-signal-gate#v1.0.1 --help
 ```
 
 Input mirrors the GitHub API — extra fields are ignored, `body` may be `null`:
@@ -90,7 +91,7 @@ You can produce this shape for any real PR with the `gh` CLI:
 gh api repos/OWNER/REPO/pulls/123 > pr.json
 gh api repos/OWNER/REPO/pulls/123/files --paginate --slurp > pages.json
 node -e "const fs=require('fs');const pr=JSON.parse(fs.readFileSync('pr.json'));pr.files=JSON.parse(fs.readFileSync('pages.json')).flat();fs.writeFileSync('input.json',JSON.stringify(pr))"
-npx oss-signal-gate input.json
+npx github:guanyy07/oss-signal-gate#v1.0.1 input.json
 ```
 
 Exit codes: `0` ok · `1` `--fail-on` severity reached (card still printed) ·

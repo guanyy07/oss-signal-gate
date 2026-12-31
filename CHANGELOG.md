@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-31
+
+- Fix `npx github:...` installs (add `prepare` build); correct README install instructions (not on npm yet).
+
 ## [1.0.0] - 2026-12-31
 
 First stable release. The signal set, config schema, CLI flags, and exit

@@ -1,0 +1,18 @@
+name: False positive / missed case
+description: Report a wrong or missed result with a real-world sample
+title: "[sample] "
+labels: ["feedback"]
+body:
+  - type: textarea
+    id: sample
+    attributes:
+      label: Sample
+      description: Link to the public PR/repo/tool call, or paste a minimal anonymized sample. Never paste secrets.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect, and what happened?
+    validations:
+      required: true
