@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Concise CJK descriptions count double toward `minBodyLength` instead of
   being judged empty by raw character count.
 - Executables under test/fixture paths are `binary-files` info, not warn.
+- `generated-heavy` and `heavy-deletions` thresholds are configurable
+  (`thresholds.generatedHeavy.minLines`/`minShare`,
+  `thresholds.heavyDeletions.minDeletions`/`ratio`), with the same strict
+  validation as the size thresholds; signal details state the threshold
+  that fired. Defaults unchanged (500 lines/80%, 200 deletions/4x).
 - Asset/binary/data-only PRs (screenshot, SVG icon, CSV) no longer warn
   `code-without-tests`; `bun.lockb` counts as a generated lockfile.
 - `ci-workflow-changed` precision: a README under `.github/workflows/` is

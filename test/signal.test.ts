@@ -698,3 +698,39 @@ test("non-finite line counts are clamped; maintenance titles skip nagging", () =
   assert.ok(!bot.includes("empty-description"));
   assert.ok(!bot.includes("deps-changed"));
 });
+
+test("generatedHeavy/heavyDeletions thresholds are configurable and validated", () => {
+  const pr = {
+    title: "chore: refresh the lockfile and prune dead code",
+    body: goodBody,
+    files: [
+      { filename: "package-lock.json", additions: 200, deletions: 200 },
+      { filename: "src/a.ts", additions: 10, deletions: 100 },
+    ],
+  };
+  // Defaults (500 lines/80%, 200 deletions/4x): neither fires.
+  const def = ids(pr);
+  assert.ok(!def.includes("generated-heavy"));
+  assert.ok(!def.includes("heavy-deletions"));
+  const tuned = ids(pr, {
+    thresholds: {
+      generatedHeavy: { minLines: 100, minShare: 0.5 },
+      heavyDeletions: { minDeletions: 50, ratio: 2 },
+    },
+  });
+  assert.ok(tuned.includes("generated-heavy"));
+  assert.ok(tuned.includes("heavy-deletions"));
+  // Raising them suppresses again; partial merge keeps the other default.
+  const raised = ids(pr, { thresholds: { generatedHeavy: { minShare: 0.99 } } });
+  assert.ok(!raised.includes("generated-heavy"));
+  for (const bad of [
+    { thresholds: { generatedHeavy: { minShare: 1.5 } } },
+    { thresholds: { generatedHeavy: { minShare: 0 } } },
+    { thresholds: { generatedHeavy: { minLines: -1 } } },
+    { thresholds: { heavyDeletions: { ratio: 0.5 } } },
+    { thresholds: { heavyDeletions: { nope: 1 } } },
+    { thresholds: { generatedHeavy: 5 } },
+  ]) {
+    assert.throws(() => analyzePr(pr, bad), ConfigError, JSON.stringify(bad));
+  }
+});

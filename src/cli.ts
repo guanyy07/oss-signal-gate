@@ -37,7 +37,9 @@ Config:
   Example:
   {
     "thresholds": { "large": { "files": 20, "lines": 800 },
-                    "huge":  { "files": 50, "lines": 2000 } },
+                    "huge":  { "files": 50, "lines": 2000 },
+                    "generatedHeavy": { "minLines": 500, "minShare": 0.8 },
+                    "heavyDeletions": { "minDeletions": 200, "ratio": 4 } },
     "ignorePaths": ["dist/**", "**/*.snap"],
     "disableSignals": ["no-linked-issue"],
     "requireTests": true,

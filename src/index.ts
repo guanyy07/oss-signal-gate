@@ -50,7 +50,14 @@ export interface Threshold {
 }
 
 export interface SignalGateConfig {
-  thresholds: { large: Threshold; huge: Threshold };
+  thresholds: {
+    large: Threshold;
+    huge: Threshold;
+    /** generated-heavy fires at/above both: generated lines and their share of all changed lines (0-1). */
+    generatedHeavy: { minLines: number; minShare: number };
+    /** heavy-deletions fires at/above both: counted deletions and deletions/additions ratio. */
+    heavyDeletions: { minDeletions: number; ratio: number };
+  };
   /** Globs excluded from counted stats and every file-based signal. */
   ignorePaths: string[];
   disableSignals: SignalId[];
@@ -64,6 +71,8 @@ export const DEFAULT_CONFIG: SignalGateConfig = {
   thresholds: {
     large: { files: 20, lines: 800 },
     huge: { files: 50, lines: 2000 },
+    generatedHeavy: { minLines: 500, minShare: 0.8 },
+    heavyDeletions: { minDeletions: 200, ratio: 4 },
   },
   ignorePaths: [],
   disableSignals: [],
@@ -124,8 +133,10 @@ export function resolveConfig(input?: unknown): SignalGateConfig {
   if (input.thresholds !== undefined) {
     if (!isRecord(input.thresholds)) throw new ConfigError('"thresholds" must be an object.');
     for (const key of Object.keys(input.thresholds))
-      if (key !== "large" && key !== "huge")
-        throw new ConfigError(`Unknown thresholds key "${key}". Use "large" and/or "huge".`);
+      if (!["large", "huge", "generatedHeavy", "heavyDeletions"].includes(key))
+        throw new ConfigError(
+          `Unknown thresholds key "${key}". Use "large", "huge", "generatedHeavy" and/or "heavyDeletions".`,
+        );
     for (const tier of ["large", "huge"] as const) {
       const t = input.thresholds[tier];
       if (t === undefined) continue;
@@ -140,6 +151,42 @@ export function resolveConfig(input?: unknown): SignalGateConfig {
       throw new ConfigError('"thresholds.large.files" must be smaller than "thresholds.huge.files".');
     if (cfg.thresholds.large.lines >= cfg.thresholds.huge.lines)
       throw new ConfigError('"thresholds.large.lines" must be smaller than "thresholds.huge.lines".');
+
+    const gh = input.thresholds.generatedHeavy;
+    if (gh !== undefined) {
+      if (!isRecord(gh)) throw new ConfigError('"thresholds.generatedHeavy" must be an object.');
+      for (const key of Object.keys(gh))
+        if (key !== "minLines" && key !== "minShare")
+          throw new ConfigError(`Unknown thresholds.generatedHeavy key "${key}". Use "minLines" and/or "minShare".`);
+      if (gh.minLines !== undefined)
+        cfg.thresholds.generatedHeavy.minLines = positiveInt(gh.minLines, "thresholds.generatedHeavy.minLines");
+      if (gh.minShare !== undefined) {
+        if (typeof gh.minShare !== "number" || !Number.isFinite(gh.minShare) ||
+            gh.minShare <= 0 || gh.minShare > 1)
+          throw new ConfigError(
+            `"thresholds.generatedHeavy.minShare" must be a number in (0, 1], got ${JSON.stringify(gh.minShare)}.`,
+          );
+        cfg.thresholds.generatedHeavy.minShare = gh.minShare;
+      }
+    }
+    const hd = input.thresholds.heavyDeletions;
+    if (hd !== undefined) {
+      if (!isRecord(hd)) throw new ConfigError('"thresholds.heavyDeletions" must be an object.');
+      for (const key of Object.keys(hd))
+        if (key !== "minDeletions" && key !== "ratio")
+          throw new ConfigError(`Unknown thresholds.heavyDeletions key "${key}". Use "minDeletions" and/or "ratio".`);
+      if (hd.minDeletions !== undefined)
+        cfg.thresholds.heavyDeletions.minDeletions =
+          positiveInt(hd.minDeletions, "thresholds.heavyDeletions.minDeletions");
+      if (hd.ratio !== undefined) {
+        if (typeof hd.ratio !== "number" || !Number.isFinite(hd.ratio) ||
+            hd.ratio < 1 || hd.ratio > 1000)
+          throw new ConfigError(
+            `"thresholds.heavyDeletions.ratio" must be a number in [1, 1000], got ${JSON.stringify(hd.ratio)}.`,
+          );
+        cfg.thresholds.heavyDeletions.ratio = hd.ratio;
+      }
+    }
   }
 
   if (input.ignorePaths !== undefined) cfg.ignorePaths = stringArray(input.ignorePaths, "ignorePaths");
@@ -491,20 +538,22 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
 
   const generatedLines = generated.reduce((s, f) => s + lines(f), 0);
   const totalLines = visible.reduce((s, f) => s + lines(f), 0);
-  if (generatedLines >= 500 && totalLines > 0 && generatedLines / totalLines >= 0.8)
+  const ghT = cfg.thresholds.generatedHeavy;
+  if (generatedLines >= ghT.minLines && totalLines > 0 && generatedLines / totalLines >= ghT.minShare)
     push({
       id: "generated-heavy",
       severity: "info",
       title: "Mostly generated/lockfile churn",
-      detail: `${generatedLines} of ${totalLines} changed lines (${Math.round((generatedLines / totalLines) * 100)}%) are generated/lock/snapshot files, excluded from the size signals above.`,
+      detail: `${generatedLines} of ${totalLines} changed lines (${Math.round((generatedLines / totalLines) * 100)}%) are generated/lock/snapshot files (threshold: >=${ghT.minLines} lines and >=${Math.round(ghT.minShare * 100)}%), excluded from the size signals above.`,
     });
 
-  if (deletions >= 200 && deletions >= 4 * Math.max(additions, 1))
+  const hdT = cfg.thresholds.heavyDeletions;
+  if (deletions >= hdT.minDeletions && deletions >= hdT.ratio * Math.max(additions, 1))
     push({
       id: "heavy-deletions",
       severity: "info",
       title: "Deletions far exceed additions",
-      detail: `+${additions}/-${deletions} counted lines. Often healthy dead-code removal or a revert — confirming nothing still depends on what was removed.`,
+      detail: `+${additions}/-${deletions} counted lines (threshold: >=${hdT.minDeletions} deletions and >=${hdT.ratio}x additions). Often healthy dead-code removal or a revert — confirming nothing still depends on what was removed.`,
     });
 
   const body = stripTemplate(rawBody);

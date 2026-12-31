@@ -184,7 +184,9 @@ Create `.oss-signal-gate.json` in your repo root (all fields optional):
 {
   "thresholds": {
     "large": { "files": 20, "lines": 800 },
-    "huge": { "files": 50, "lines": 2000 }
+    "huge": { "files": 50, "lines": 2000 },
+    "generatedHeavy": { "minLines": 500, "minShare": 0.8 },
+    "heavyDeletions": { "minDeletions": 200, "ratio": 4 }
   },
   "ignorePaths": ["dist/**", "build/**", "**/*.snap"],
   "disableSignals": ["no-linked-issue"],
@@ -198,6 +200,8 @@ Create `.oss-signal-gate.json` in your repo root (all fields optional):
 |---|---|---|---|
 | `thresholds.large.files` / `.lines` | positive int | `20` / `800` | `large-diff` fires above either value. |
 | `thresholds.huge.files` / `.lines` | positive int | `50` / `2000` | `huge-diff` fires above either value. Must exceed the `large` values. |
+| `thresholds.generatedHeavy.minLines` / `.minShare` | positive int / number (0,1] | `500` / `0.8` | `generated-heavy` fires at/above both: generated/lock lines and their share of all changed lines. |
+| `thresholds.heavyDeletions.minDeletions` / `.ratio` | positive int / number [1,1000] | `200` / `4` | `heavy-deletions` fires at/above both: counted deletions and the deletions/additions ratio. |
 | `ignorePaths` | string[] | `[]` | Globs excluded from counted stats **and** every file-based signal (so ignoring `.github/**` also silences `ci-workflow-changed` — deliberately, and safe because the Action reads config from the base branch). |
 | `disableSignals` | string[] | `[]` | Signal IDs to never emit. Unknown IDs are a config error. |
 | `requireTests` | boolean | `true` | `false` disables `code-without-tests` (equivalent to listing it in `disableSignals`). |
