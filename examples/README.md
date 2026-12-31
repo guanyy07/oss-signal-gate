@@ -5,6 +5,7 @@ Realistic PR payloads in the GitHub API shape the CLI consumes
 Run them from the repo root after `npm run build`:
 
 ```bash
+npm run demo   # all three, with exit codes; CI runs this too
 node dist/src/cli.js examples/clean-pr.json --no-config
 node dist/src/cli.js examples/low-effort-large-pr.json --no-config
 node dist/src/cli.js examples/docs-pr.json --no-config
@@ -15,7 +16,7 @@ node dist/src/cli.js examples/low-effort-large-pr.json --config examples/oss-sig
 |---|---|---|
 | `clean-pr.json` | Small focused bug fix: linked issue, verification steps, matching test update | Attention `low`, **no signals** |
 | `low-effort-large-pr.json` | Vague title ("update stuff"), empty body, 25 files, no tests, a CI workflow change, a binary asset, heavy deletions | Attention `high`: `huge-diff`, `code-without-tests`, `ci-workflow-changed`, `binary-files`, `vague-title`, `empty-description` |
-| `docs-pr.json` | Documentation-only typo fix with a verification note | Attention `low`: `no-linked-issue`, `docs-only-fix` (both info) |
+| `docs-pr.json` | Documentation-only typo fix with a verification note | Attention `low`: `docs-only-fix` (info; docs-only PRs are exempt from `no-linked-issue`) |
 | `oss-signal-gate.config.json` | Example configuration (copy to `.oss-signal-gate.json` in your repo root and tune) | — |
 
 These files double as regression fixtures: if you change signal logic, run

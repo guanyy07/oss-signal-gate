@@ -97,10 +97,12 @@ npx github:guanyy07/oss-signal-gate#v1.0.1 input.json
 Exit codes: `0` ok · `1` `--fail-on` severity reached (card still printed) ·
 `2` bad usage, unreadable/invalid input, or invalid config.
 
-Try the bundled examples (see [`examples/`](examples/README.md)):
+Try the bundled examples (see [`examples/`](examples/README.md)). From a
+clone, one command reproduces every card in this README verbatim
+(no network, no token; CI runs it too, so the docs cannot drift from the code):
 
 ```bash
-node dist/src/cli.js examples/low-effort-large-pr.json --no-config
+npm run demo
 ```
 
 ## Example card
@@ -109,7 +111,11 @@ For [`examples/low-effort-large-pr.json`](examples/low-effort-large-pr.json)
 (a vague 25-file PR with no description, no tests, a workflow change, and a
 binary asset):
 
-```markdown
+Real output of `npm run demo` (the last of its three examples):
+
+```console
+$ node dist/src/cli.js examples/low-effort-large-pr.json --no-config
+<!-- oss-signal-gate -->
 ## 🛡️ OSS Signal Gate
 
 **Maintainer attention: high** · 25 counted file(s) (+796/-1274), generated/lock/ignored files excluded.
@@ -120,6 +126,9 @@ binary asset):
 - ℹ️ **Binary files changed** — 1 binary file(s): `assets/logo.png`. Binaries cannot be reviewed line-by-line (screenshots/fixtures are often fine).
 - ℹ️ **Vague or very short title** — Title "update stuff" does not say what changed. A specific title helps triage and changelogs.
 - ⚠️ **Missing PR description** — Description is 0 character(s) after stripping template boilerplate (minimum 20); reviewers cannot tell what or why.
+
+_Deterministic signals only: no AI-detection guessing, no auto-close. Signals are prompts for a human look, not a verdict._
+[exit 0]
 ```
 
 A clean PR produces `✅ No signals. Nothing here needs special attention.`
@@ -135,11 +144,11 @@ argue about.
 |---|---|---|
 | `huge-diff` | 🚨 alert | Counted files/lines exceed the `huge` threshold (default >50 files or >2000 lines). Suppresses `large-diff`. |
 | `large-diff` | ⚠️ warn | Counted files/lines exceed the `large` threshold (default >20 files or >800 lines). |
-| `code-without-tests` | ⚠️ warn | ≥1 code file changed, no test file touched. Docs/legal/deps/infra/type-declaration/config files don't count as code. Skipped when `requireTests: false`. |
+| `code-without-tests` | ⚠️ warn | ≥1 surviving code file changed (pure deletions don't count), no test file touched. Docs/legal/deps/infra/type-declaration/config files don't count as code. Skipped when `requireTests: false`. |
 | `empty-description` | ⚠️ warn / ℹ️ info | Body shorter than `minBodyLength` (default 20) after stripping HTML comments, headings, and empty checkboxes. Downgraded to info when the title is specific and an issue is linked (a refs-only body is thin, not empty). |
 | `ci-workflow-changed` | ⚠️ warn | `.github/workflows/**`, `.github/actions/**`, `.gitlab-ci.yml`, `.circleci/**`, `azure-pipelines.yml`, `Jenkinsfile`, or `.travis.yml` changed. |
 | `files-truncated` | ⚠️ warn | PR's `changed_files` exceeds the listed files (GitHub caps the files API at 3,000), so size signals are a lower bound. |
-| `binary-files` | ℹ️ info / ⚠️ warn | Binary-extension files changed. Info for media/docs assets; warn for executables/archives (`.exe`, `.dll`, `.so`, `.zip`, `.wasm`, …). |
+| `binary-files` | ℹ️ info / ⚠️ warn | Binary-extension files changed. Info for media/docs assets and executables under test/fixture paths; warn for shipped executables/archives (`.exe`, `.dll`, `.so`, `.zip`, `.wasm`, …). |
 | `vague-title` | ℹ️ info | Title is only generic words ("update stuff") or shorter than `minTitleLength` (default 10) after stripping a conventional-commit prefix. `Fix #123` and version bumps are exempt. |
 | `tests-only` | ℹ️ info | Every counted file is a test/fixture. Usually a quick review. |
 | `generated-heavy` | ℹ️ info | ≥80% of changed lines (and ≥500 lines) are generated/lock/snapshot churn, excluded from size signals. |
@@ -152,8 +161,17 @@ argue about.
 Notes:
 
 - "Counted" files exclude generated/lock/snapshot files (`package-lock.json`,
-  `yarn.lock`, `Cargo.lock`, `go.sum`, `*.snap`, `vendor/`, `generated/`, …)
-  and anything matching your `ignorePaths`.
+  `yarn.lock`, `Cargo.lock`, `go.sum`, `*.snap`, `vendor/`, `generated/`, …),
+  pure renames (`status: "renamed"` with zero line changes — a 60-file
+  directory move is not a huge diff; renames with edits still count, and
+  renaming a file into `.github/workflows/` still fires
+  `ci-workflow-changed`), and anything matching your `ignorePaths`.
+- When nothing is counted (lockfile/generated/pure-rename-only PR), the
+  description/verification/issue signals stay silent: there is no
+  reviewable change to describe.
+- CJK description characters count double toward `minBodyLength`, for the
+  same reason CJK titles are not judged by latin length: a complete
+  Chinese description is concise, not empty.
 - Bot PRs (GitHub `type: "Bot"` or a `[bot]` login, e.g. Dependabot) skip the
   title/description signals but still get size/CI/binary signals.
 - Every signal can be turned off individually via `disableSignals`.
@@ -287,6 +305,43 @@ Real output for a merged Vite PR whose entire body was `refs #24341 #24308`:
 - ⚠️ **Code changed, no tests touched** — 1 code file(s) changed and no test file was added or updated.
 - ℹ️ **Very short PR description** — Description is 18 character(s) after stripping template boilerplate (minimum 20), but the title/body links an issue and the title is specific.
 ```
+
+## How it differs from other PR tooling
+
+Compared by category, not by cherry-picked products — and including where
+Signal Gate is the weaker tool:
+
+| | Size/labeler actions | LLM review/triage bots | GitHub native (CODEOWNERS, templates, required checks) | **Signal Gate** |
+|---|---|---|---|---|
+| Question answered | "Which paths/size bucket?" | "What does this change mean?" | "Who must approve / what must pass?" | "Where should a human look first?" |
+| Basis | Deterministic path/size rules | Model judgement (non-deterministic) | Repo policy | Deterministic, explainable signals with evidence |
+| Semantic understanding | None | Yes — catches polished-but-wrong changes Signal Gate passes | None | None (deliberately; see honest limit above) |
+| Auto-close / auto-label / comment | Often labels | Often comments | Blocks merge when configured | Never; job-summary card only |
+| Cost / data leaving GitHub | Free, in-Actions | Per-PR model cost; diff sent to a provider (unless self-hosted) | Free, native | Free, in-Actions; CLI fully offline |
+| Typical false positive | Big-but-mechanical PRs labelled "large" | Confident wrong summaries; style nitpicks | Reviewer bottlenecks from blunt path rules | Mechanical PRs that look like effort (mitigated: generated/rename/deletion exemptions, tunable thresholds) |
+| Setup burden | Label config | App install, tokens, prompt/policy tuning | CODEOWNERS upkeep | One workflow file; optional JSON config |
+
+Signal Gate does not replace any of these: pair it with CODEOWNERS for
+routing and, if you want semantic review, an LLM bot for content. It only
+claims the triage layer — and claims no accuracy percentage, because there
+is no public labelled benchmark behind such a number (the real-PR corpus
+above is the evidence offered instead).
+
+## Performance
+
+The analysis core is not the bottleneck in CI (the GitHub API fetch and
+runner startup dominate). Reproduce with `npm run bench` — synthetic PRs,
+`analyzePr` only, no CLI startup or API. One run on Node v24:
+
+```console
+node v24.22.1 · analyzePr only (no CLI startup, no API)
+   10 files · 20000 runs · 0.027 ms/op · 36402 ops/s (sink=0)
+  200 files · 2000 runs · 0.249 ms/op · 4008 ops/s (sink=2000)
+ 3000 files · 200 runs · 3.300 ms/op · 303 ops/s (sink=200)
+```
+
+Absolute numbers vary by machine; the shape (roughly linear in file count,
+single-digit ms even at GitHub's 3,000-file API cap) is the point.
 
 ## Roadmap
 

@@ -487,3 +487,110 @@ test("minified-only change counts as code, not generated", () => {
   assert.equal(a.stats.generatedFiles, 0);
   assert.ok(a.signals.some((s) => s.id === "code-without-tests"));
 });
+
+// --- boundary cases from the 2026-12 false-positive review ------------------
+
+test("pure rename PR is not a huge untested diff; rename with edits still counts", () => {
+  const moved = analyzePr({
+    title: "chore: move modules to packages/core directory",
+    body: "Pure rename, no content change. Verified with npm test.",
+    files: Array.from({ length: 60 }, (_, i) => ({
+      filename: `src/new/mod${i}.ts`, additions: 0, deletions: 0, status: "renamed",
+    })),
+  });
+  assert.deepEqual(moved.signals, []);
+  assert.equal(moved.stats.renamedFiles, 60);
+  assert.equal(moved.stats.countedFiles, 0);
+  // A rename that also rewrites the file is real review volume again.
+  const rewritten = ids({
+    title: "chore: move and rewrite the parser module",
+    body: goodBody,
+    files: [{ filename: "src/new/parse.ts", additions: 100, deletions: 100, status: "renamed" }],
+  });
+  assert.ok(rewritten.includes("code-without-tests"));
+  // Renaming a file INTO the workflows dir is still a CI change.
+  const intoCi = ids({
+    title: "ci: move the release workflow into place",
+    body: "Verified YAML parses and actionlint passes on it.",
+    files: [{ filename: ".github/workflows/release.yml", additions: 0, deletions: 0, status: "renamed" }],
+  });
+  assert.ok(intoCi.includes("ci-workflow-changed"));
+});
+
+test("pure deletion of code does not demand new tests", () => {
+  const a = analyzePr({
+    title: "remove legacy billing module entirely",
+    body: "Dead code, no callers left. Verified with npm test, refs #9.",
+    files: [{ filename: "src/legacy.ts", additions: 0, deletions: 900, status: "removed" }],
+  });
+  const got = a.signals.map((s) => s.id);
+  assert.ok(!got.includes("code-without-tests"));
+  assert.ok(got.includes("heavy-deletions")); // still worth confirming intent
+  // Mixed modify + delete: the surviving code still needs tests.
+  const mixed = ids({
+    title: "refactor: fold legacy billing into the new module",
+    body: goodBody,
+    files: [
+      { filename: "src/legacy.ts", additions: 0, deletions: 900, status: "removed" },
+      { filename: "src/billing.ts", additions: 50, deletions: 10, status: "modified" },
+    ],
+  });
+  assert.ok(mixed.includes("code-without-tests"));
+});
+
+test("lockfile-only PR gets no description/issue nagging", () => {
+  const a = analyzePr({
+    title: "chore: refresh lockfile after registry change",
+    body: "",
+    files: [{ filename: "pnpm-lock.yaml", additions: 5000, deletions: 5000 }],
+  });
+  assert.deepEqual(a.signals.map((s) => s.id), ["generated-heavy"]);
+  assert.equal(a.attention, "low");
+});
+
+test("concise CJK description is not an empty description", () => {
+  const got = ids({
+    title: "修复登录页空指针问题",
+    body: "修复了登录时空指针。已测试验证通过。",
+    files: [
+      { filename: "src/a.ts", additions: 5, deletions: 5 },
+      { filename: "test/a.test.ts", additions: 5, deletions: 0 },
+    ],
+  });
+  assert.ok(!got.includes("empty-description"));
+  assert.ok(!got.includes("vague-title"));
+  // A genuinely empty CJK body still fires.
+  const empty = ids({
+    title: "修复登录页空指针问题",
+    body: "修了。",
+    files: [{ filename: "src/a.ts", additions: 5, deletions: 5 }],
+  });
+  assert.ok(empty.includes("empty-description"));
+});
+
+test("executable test fixture is info; shipped executable warns", () => {
+  const fixture = analyzePr({
+    title: "test: add fixture binary for the parser",
+    body: "Fixture for a regression. Verified with npm test, refs #3.",
+    files: [
+      { filename: "test/fixtures/sample.exe", additions: 0, deletions: 0, status: "added" },
+      { filename: "test/parse.test.ts", additions: 10, deletions: 0 },
+    ],
+  });
+  assert.equal(fixture.signals.find((s) => s.id === "binary-files")?.severity, "info");
+  const shipped = analyzePr({
+    title: "feat: bundle the native helper binary",
+    body: goodBody,
+    files: [{ filename: "bin/helper.exe", additions: 0, deletions: 0, status: "added" }],
+  });
+  assert.equal(shipped.signals.find((s) => s.id === "binary-files")?.severity, "warn");
+});
+
+test("VERSION matches package.json (no hardcoded drift)", async () => {
+  const { VERSION } = await import("../src/index.js");
+  const { readFileSync } = await import("node:fs");
+  const pkg = JSON.parse(
+    readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
+  ) as { version: string };
+  assert.equal(VERSION, pkg.version);
+});

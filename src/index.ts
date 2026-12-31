@@ -1,4 +1,4 @@
-export const VERSION = "1.0.0";
+export const VERSION = "1.0.1";
 
 export interface PrFile {
   filename: string;
@@ -173,9 +173,10 @@ export function resolveConfig(input?: unknown): SignalGateConfig {
  * A pattern with no `/` matches the basename at any depth, so `*.snap`
  * works as expected. Matching is case-sensitive; paths use `/`.
  */
-export function matchGlob(pattern: string, path: string): boolean {
+/** Compile a glob once; hot paths (ignorePaths over thousands of files) reuse it. */
+export function compileGlob(pattern: string): (path: string) => boolean {
   const pat = pattern.endsWith("/") ? `${pattern}**` : pattern;
-  const target = pat.includes("/") ? path : (path.split("/").pop() ?? path);
+  const basenameOnly = !pat.includes("/");
   let re = "^";
   for (let i = 0; i < pat.length; i++) {
     const c = pat[i];
@@ -198,7 +199,13 @@ export function matchGlob(pattern: string, path: string): boolean {
       re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
     }
   }
-  return new RegExp(`${re}$`).test(target);
+  const regex = new RegExp(`${re}$`);
+  return (path: string) =>
+    regex.test(basenameOnly ? (path.split("/").pop() ?? path) : path);
+}
+
+export function matchGlob(pattern: string, path: string): boolean {
+  return compileGlob(pattern)(path);
 }
 
 export interface Analysis {
@@ -209,6 +216,8 @@ export interface Analysis {
     countedFiles: number;
     ignoredFiles: number;
     generatedFiles: number;
+    /** Pure renames (status "renamed", zero line changes), excluded from counted stats. */
+    renamedFiles: number;
     binaryFiles: number;
     additions: number;
     deletions: number;
@@ -327,16 +336,27 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
   );
   const lines = (f: PrFile) =>
     Math.max(0, f.additions || 0) + Math.max(0, f.deletions || 0);
-  const ignored = allFiles.filter((f) => cfg.ignorePaths.some((p) => matchGlob(p, f.filename)));
-  const visible = allFiles.filter((f) => !ignored.includes(f));
+  const ignoreMatchers = cfg.ignorePaths.map(compileGlob);
+  const ignoredSet = new Set(allFiles.filter((f) => ignoreMatchers.some((m) => m(f.filename))));
+  const ignored = [...ignoredSet];
+  const visible = allFiles.filter((f) => !ignoredSet.has(f));
   const generated = visible.filter((f) => GENERATED.test(f.filename));
-  const counted = visible.filter((f) => !GENERATED.test(f.filename));
+  // A pure rename (moved, zero lines changed) is not review volume: a
+  // 60-file directory move must not read as a huge untested diff. Renames
+  // with edits still count; CI/binary checks below still see every file.
+  const isPureRename = (f: PrFile) => f.status === "renamed" && lines(f) === 0;
+  const renamed = visible.filter(isPureRename);
+  const counted = visible.filter((f) => !GENERATED.test(f.filename) && !isPureRename(f));
 
   const additions = counted.reduce((s, f) => s + Math.max(0, f.additions || 0), 0);
   const deletions = counted.reduce((s, f) => s + Math.max(0, f.deletions || 0), 0);
   const categories: Record<string, number> = {};
-  for (const f of counted)
-    categories[categorize(f.filename)] = (categories[categorize(f.filename)] ?? 0) + 1;
+  const categoryOf = new Map<PrFile, FileCategory>();
+  for (const f of counted) {
+    const cat = categorize(f.filename);
+    categoryOf.set(f, cat);
+    categories[cat] = (categories[cat] ?? 0) + 1;
+  }
 
   const signals: Signal[] = [];
   const push = (s: Signal) => {
@@ -368,14 +388,17 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
       detail: `${counted.length} counted files, +${additions}/-${deletions} lines (threshold: >${large.files} files or >${large.lines} lines; generated/lock/ignored files excluded).`,
     });
 
-  const codeCount = categories.code ?? 0;
   const testCount = categories.test ?? 0;
-  if (cfg.requireTests && codeCount > 0 && testCount === 0)
+  // Deleting code does not need new tests; only surviving/added code does.
+  const liveCodeCount = counted.filter(
+    (f) => categoryOf.get(f) === "code" && f.status !== "removed",
+  ).length;
+  if (cfg.requireTests && liveCodeCount > 0 && testCount === 0)
     push({
       id: "code-without-tests",
       severity: "warn",
       title: "Code changed, no tests touched",
-      detail: `${codeCount} code file(s) changed and no test file was added or updated.`,
+      detail: `${liveCodeCount} code file(s) changed and no test file was added or updated.`,
     });
 
   if (counted.length > 0 && testCount === counted.length)
@@ -397,7 +420,11 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
 
   const binaryFiles = visible.filter((f) => isBinaryFile(f.filename));
   if (binaryFiles.length > 0) {
-    const executable = binaryFiles.some((f) => EXECUTABLE_EXT.test(f.filename));
+    // An executable under test/fixtures is test data (still listed, info);
+    // one shipped outside tests is what deserves the warning.
+    const executable = binaryFiles.some(
+      (f) => EXECUTABLE_EXT.test(f.filename) && categorize(f.filename) !== "test",
+    );
     push({
       id: "binary-files",
       severity: executable ? "warn" : "info",
@@ -407,7 +434,7 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
   }
 
   const bot = isBot(pr);
-  const depsFiles = counted.filter((f) => categorize(f.filename) === "deps");
+  const depsFiles = counted.filter((f) => categoryOf.get(f) === "deps");
   if (!bot && depsFiles.length > 0)
     push({
       id: "deps-changed",
@@ -443,7 +470,7 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
       detail: `Title "${sanitizeInline(title)}" does not say what changed. A specific title helps triage and changelogs.`,
     });
 
-  const docsOnly = counted.length > 0 && counted.every((f) => categorize(f.filename) === "docs");
+  const docsOnly = counted.length > 0 && counted.every((f) => categoryOf.get(f) === "docs");
   const ciOnly = counted.length > 0 && counted.every((f) => isCiFile(f.filename));
   // Issue references live in titles too (Django: "Refs #33718 -- ..."),
   // and in trailers / external trackers, not only in the body.
@@ -451,8 +478,15 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
     /#\d+|https?:\/\/\S+\/(issues|pull)\/\d+|\b(fixes|closes|resolves|refs|backport-of)\b:?|https?:\/\/\S*(jira|linear\.app|bugzilla|trac)\S*/i;
   const hasIssueRef = ISSUE_REF.test(title) || ISSUE_REF.test(body);
 
-  if (!bot) {
-    if (body.length < cfg.minBodyLength) {
+  // Nothing counted (lockfile/generated/pure-rename only): there is no
+  // reviewable change to describe, so body nagging is pure noise.
+  const nothingCounted = counted.length === 0 && visible.length > 0;
+  // CJK carries roughly a word per character; counting raw characters
+  // penalises a complete Chinese description for being concise.
+  const cjkChars = (body.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) ?? []).length;
+  const effectiveBodyLength = body.length + cjkChars;
+  if (!bot && !nothingCounted) {
+    if (effectiveBodyLength < cfg.minBodyLength) {
       // A refs-only body ("refs #24341") plus a specific title is thin but
       // not information-free: info, not warn (vitejs/vite#24383).
       const linked = hasIssueRef && !isVagueTitle(title, cfg.minTitleLength);
@@ -460,7 +494,7 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
         id: "empty-description",
         severity: linked ? "info" : "warn",
         title: linked ? "Very short PR description" : "Missing PR description",
-        detail: `Description is ${body.length} character(s) after stripping template boilerplate (minimum ${cfg.minBodyLength})${linked ? ", but the title/body links an issue and the title is specific" : "; reviewers cannot tell what or why"}.`,
+        detail: `Description is ${body.length} character(s)${cjkChars ? ` (${effectiveBodyLength} effective; CJK characters count double)` : ""} after stripping template boilerplate (minimum ${cfg.minBodyLength})${linked ? ", but the title/body links an issue and the title is specific" : "; reviewers cannot tell what or why"}.`,
       });
     } else if (!docsOnly && !ciOnly) {
       // Verification: touching tests is itself evidence (CI runs them);
@@ -505,6 +539,7 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
       countedFiles: counted.length,
       ignoredFiles: ignored.length,
       generatedFiles: generated.length,
+      renamedFiles: renamed.length,
       binaryFiles: binaryFiles.length,
       additions,
       deletions,

@@ -6,6 +6,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Pure-rename PRs (zero line changes) no longer read as a huge untested
+  diff; they are excluded from counted stats (`stats.renamedFiles`), while
+  renames with edits still count and renaming into `.github/workflows/`
+  still fires `ci-workflow-changed`.
+- Pure code deletions no longer trigger `code-without-tests`.
+- Lockfile/generated/pure-rename-only PRs no longer get
+  description/verification/linked-issue nagging.
+- Concise CJK descriptions count double toward `minBodyLength` instead of
+  being judged empty by raw character count.
+- Executables under test/fixture paths are `binary-files` info, not warn.
+- `VERSION` now matches `package.json` (was stale at 1.0.0); a test pins it.
+
+### Added
+
+- `npm run demo`: reproduces every README example card from `examples/`
+  (run in CI so docs cannot drift). README gains a category comparison
+  table and a performance section.
+- `npm run bench`: synthetic 10/200/3,000-file core benchmark. Ignore-glob
+  matching is compiled once per analysis instead of per file.
+
 ## [1.0.1] - 2026-12-31
 
 - Fix `npx github:...` installs (add `prepare` build); correct README install instructions (not on npm yet).
