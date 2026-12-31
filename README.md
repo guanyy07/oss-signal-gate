@@ -4,6 +4,11 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](package.json)
 
+<p align="center"><img src="docs/assets/hero.png" alt="OSS Signal Gate" width="100%"></p>
+
+<p align="center"><a href="https://guanyy07.github.io/oss-signal-gate/"><b>Website</b></a> · <a href="docs/assets/demo.gif">Demo GIF</a> · <a href="https://www.npmjs.com/package/oss-signal-gate">npm</a></p>
+
+<p align="center"><img src="docs/assets/demo.gif" alt="OSS Signal Gate demo" width="100%"></p>
 **Explainable PR signals for maintainers drowning in low-effort PRs.**
 
 AI made opening a PR nearly free; reviewing one is not. Signal Gate does
@@ -66,14 +71,14 @@ PRs is the #1 reason maintainers drop triage tools.
 
 ## Quick start (CLI)
 
-Not on npm yet — run it straight from GitHub (Node >= 20):
+On npm (Node >= 20):
 
 ```bash
-npx github:guanyy07/oss-signal-gate#v1.0.1 pr.json                  # Markdown card
-npx github:guanyy07/oss-signal-gate#v1.0.1 pr.json --format json    # machine-readable analysis
-cat pr.json | npx github:guanyy07/oss-signal-gate#v1.0.1 - --fail-on alert
-npx github:guanyy07/oss-signal-gate#v1.0.1 pr.json --config .oss-signal-gate.json
-npx github:guanyy07/oss-signal-gate#v1.0.1 --help
+npx oss-signal-gate pr.json                  # Markdown card
+npx oss-signal-gate pr.json --format json    # machine-readable analysis
+cat pr.json | npx oss-signal-gate - --fail-on alert
+npx oss-signal-gate pr.json --config .oss-signal-gate.json
+npx oss-signal-gate --help
 ```
 
 Input mirrors the GitHub API — extra fields are ignored, `body` may be `null`:
@@ -95,7 +100,7 @@ You can produce this shape for any real PR with the `gh` CLI:
 gh api repos/OWNER/REPO/pulls/123 > pr.json
 gh api repos/OWNER/REPO/pulls/123/files --paginate --slurp > pages.json
 node -e "const fs=require('fs');const pr=JSON.parse(fs.readFileSync('pr.json'));pr.files=JSON.parse(fs.readFileSync('pages.json')).flat();fs.writeFileSync('input.json',JSON.stringify(pr))"
-npx github:guanyy07/oss-signal-gate#v1.0.1 input.json
+npx oss-signal-gate input.json
 ```
 
 Exit codes: `0` ok · `1` `--fail-on` severity reached (card still printed) ·

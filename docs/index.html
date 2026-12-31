@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OSS Signal Gate — Explainable PR signals for maintainers drowning in low-effort PRs.</title>
+<meta name="description" content="Deterministic triage cards — no LLM guessing whether a PR was AI-written, no magic score, never auto-closes.">
+<meta property="og:title" content="OSS Signal Gate"><meta property="og:description" content="Explainable PR signals for maintainers drowning in low-effort PRs.">
+<meta property="og:image" content="https://guanyy07.github.io/oss-signal-gate/assets/hero.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='#34d399'/><text x='50' y='68' font-size='56' text-anchor='middle' font-family='monospace' font-weight='bold' fill='%23080b14'>o</text></svg>">
+<style>
+:root{--bg:#080b14;--panel:#0d1220;--panel2:#111827;--text:#f1f5f9;--muted:#94a3b8;--line:#1e293b;--accent:#34d399;--accent2:#0ea5e9}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(900px 500px at 85% -10%,color-mix(in srgb,var(--accent) 22%,transparent),transparent),var(--bg);color:var(--text);font:16px/1.65 ui-sans-system,system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:var(--accent)} .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+nav{display:flex;justify-content:space-between;align-items:center;padding:22px 0}.logo{font-weight:800;letter-spacing:.02em}.logo i{color:var(--accent);font-style:normal}
+nav .links a{color:var(--muted);text-decoration:none;margin-left:22px}nav .links a:hover{color:var(--text)}
+.hero{padding:64px 0 40px}.eyebrow{color:var(--accent);font-weight:700;letter-spacing:.18em;font-size:12px;text-transform:uppercase}
+h1{font-size:clamp(42px,7vw,76px);line-height:1.02;margin:14px 0 18px;letter-spacing:-.03em}
+.tag{font-size:clamp(20px,3vw,28px);color:#e2e8f0;margin:0 0 12px}.sub{color:var(--muted);font-size:18px;max-width:760px}
+.cta{display:flex;gap:12px;flex-wrap:wrap;margin:30px 0}.btn{display:inline-block;padding:12px 22px;border-radius:12px;text-decoration:none;font-weight:700}
+.btn.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#0b0f1a}.btn.ghost{border:1px solid var(--line);color:var(--text);background:var(--panel)}
+.install{display:flex;align-items:center;gap:12px;background:#0a0f1e;border:1px solid var(--line);border-radius:12px;padding:14px 18px;font-family:ui-monospace,Menlo,monospace;overflow-x:auto;white-space:nowrap}
+.install button{margin-left:auto;background:var(--panel2);color:var(--muted);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer}
+.shot{width:100%;border:1px solid var(--line);border-radius:18px;margin:36px 0 8px;box-shadow:0 30px 80px #0009}
+.caption{color:var(--muted);font-size:14px;text-align:center}
+section{padding:44px 0}h2{font-size:32px;letter-spacing:-.02em;margin:0 0 24px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:22px}
+.card h3{margin:0 0 8px;font-size:18px}.card p{margin:0;color:var(--muted)}
+.card .n{color:var(--accent);font-family:ui-monospace,monospace;font-weight:700}
+.limits{border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent) 8%,var(--panel));border-radius:16px;padding:24px}
+.limits p{color:#cbd5e1;margin:6px 0 0}
+footer{border-top:1px solid var(--line);padding:36px 0 56px;color:var(--muted)}
+.siblings{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}.siblings a{border:1px solid var(--line);border-radius:999px;padding:6px 14px;text-decoration:none;color:var(--muted)}
+.siblings a:hover{color:var(--text);border-color:var(--accent)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head>
+<body><div class="wrap">
+<nav><div class="logo">guanyy07<i>/</i>oss-signal-gate</div><div class="links">
+<a href="#features">Features</a><a href="#demo">Demo</a><a href="https://github.com/guanyy07/oss-signal-gate">GitHub</a></div></nav>
+<header class="hero">
+<div class="eyebrow">Open source · MIT · Zero runtime dependencies</div>
+<h1>OSS Signal Gate</h1><p class="tag">Explainable PR signals for maintainers drowning in low-effort PRs.</p><p class="sub">Deterministic triage cards — no LLM guessing whether a PR was AI-written, no magic score, never auto-closes.</p>
+<div class="cta"><a class="btn primary" href="https://github.com/guanyy07/oss-signal-gate">View on GitHub</a><a class="btn ghost" href="https://www.npmjs.com/package/oss-signal-gate">npm</a>
+<a class="btn ghost" href="https://github.com/guanyy07/oss-signal-gate#readme">Documentation</a></div>
+<div class="install"><code id="install-cmd">npx oss-signal-gate pr.json</code>
+<button onclick="navigator.clipboard.writeText(document.getElementById('install-cmd').textContent).then(()=>this.textContent='copied ✓')">copy</button></div>
+<img class="shot" src="assets/hero.png" alt="OSS Signal Gate hero">
+</header>
+<section id="demo"><h2>See it run</h2>
+<img class="shot" src="assets/demo.gif" alt="OSS Signal Gate demo animation">
+<p class="caption">Real demo output (npm run demo), rendered as an animated terminal. No mock data.</p>
+<img class="shot" src="assets/demo.png" alt="OSS Signal Gate demo screenshot"></section>
+<section id="features"><h2>Why it exists</h2><div class="grid"><div class="card"><div class="n">01</div><h3>Deterministic signals</h3><p>Huge diffs, missing tests, empty descriptions, CI changes, vague titles — each signal explains itself.</p></div><div class="card"><div class="n">02</div><h3>Never auto-closes</h3><p>Hard design rule, not a setting. It never comments, labels, or closes. Humans decide.</p></div><div class="card"><div class="n">03</div><h3>Fork-safe by design</h3><p>Read-only card in the job summary. No write token needed for fork PRs.</p></div><div class="card"><div class="n">04</div><h3>Calibrated on real PRs</h3><p>Thresholds tuned against real pull requests from large OSS repos, false positives treated as bugs.</p></div></div></section>
+<section><div class="limits"><h2 style="margin:0">Honest limits</h2><p>A tidy, plausible-but-wrong PR will look clean. Signal Gate triages review cost; it does not judge correctness.</p></div></section>
+<footer>Built in the open by <a href="https://github.com/guanyy07">guanyy07</a> · MIT licensed · Node ≥ 20
+<div class="siblings"><a href="https://guanyy07.github.io/drift-linter/">drift-linter</a><a href="https://guanyy07.github.io/mcp-gatepost/">mcp-gatepost</a><a href="https://guanyy07.github.io/agent-forkpoint/">agent-forkpoint</a><a href="https://guanyy07.github.io/agent-ledger/">agent-ledger</a></div></footer>
+</div></body></html>
