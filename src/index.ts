@@ -28,6 +28,14 @@ export interface PullRequestInput {
   user?: { login?: string; type?: string } | null;
   /** GitHub API field: FIRST_TIME_CONTRIBUTOR / FIRST_TIMER / NONE / CONTRIBUTOR / MEMBER / … */
   author_association?: string | null;
+  /**
+   * Text of the repo-root `.gitattributes` (from the PR's BASE branch,
+   * never the head: a PR must not mark its own code generated to dodge
+   * the size signals). `linguist-generated` paths count as generated;
+   * `-linguist-generated` / `=false` explicitly overrides the built-in
+   * generated heuristic. CI/binary signals still see every file.
+   */
+  gitattributes?: string | null;
 }
 
 export type SignalSeverity = "info" | "warn" | "alert";
@@ -449,6 +457,143 @@ export function isBinaryFile(filename: string): boolean {
   return BINARY_EXT.test(filename);
 }
 
+export interface GitattributesRule {
+  pattern: string;
+  /** true: linguist-generated set; false: explicitly unset; undefined: unspecified. */
+  generated: boolean | undefined;
+}
+
+/**
+ * Parse `.gitattributes` text, keeping only the `linguist-generated`
+ * attribute. Lines are `pattern attr attr=value -attr !attr`; `#` lines
+ * are comments and `[attr]name …` macro definitions are ignored (a macro
+ * that expands to linguist-generated is not resolved — write the
+ * attribute out). Malformed lines are skipped, never fatal: a broken
+ * attributes file must not break the gate.
+ */
+export function parseGitattributes(text: string): GitattributesRule[] {
+  const rules: GitattributesRule[] = [];
+  for (const rawLine of String(text ?? "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#") || line.startsWith("[attr]")) continue;
+    // Pattern may be C-style quoted when it contains spaces.
+    let pattern: string, rest: string;
+    if (line.startsWith('"')) {
+      const end = line.indexOf('"', 1);
+      if (end < 0) continue;
+      pattern = line.slice(1, end).replace(/\\(.)/g, "$1");
+      rest = line.slice(end + 1).trim();
+    } else {
+      const sp = line.search(/\s/);
+      if (sp < 0) continue; // pattern with no attributes: nothing to learn
+      pattern = line.slice(0, sp);
+      rest = line.slice(sp).trim();
+    }
+    let generated: boolean | undefined;
+    for (const attr of rest.split(/\s+/)) {
+      if (attr === "linguist-generated") generated = true;
+      else if (attr === "-linguist-generated") generated = false;
+      else if (attr === "!linguist-generated") generated = undefined;
+      else if (attr.startsWith("linguist-generated=")) {
+        const v = attr.slice("linguist-generated=".length).toLowerCase();
+        if (v === "true") generated = true;
+        else if (v === "false") generated = false;
+      }
+    }
+    if (generated !== undefined || rest.includes("linguist-generated"))
+      rules.push({ pattern, generated });
+  }
+  return rules;
+}
+
+/**
+ * gitattributes pattern matching (gitignore-style, with the documented
+ * differences: no `!` negation, and a directory pattern does not match
+ * recursively — use `dir/**`). A pattern with no slash matches the
+ * basename at any depth; a leading or middle slash anchors it to the
+ * repo root. Supports `*`, `?`, `**` and `[...]` character classes.
+ */
+function matchGitattributesPattern(pattern: string, path: string): boolean {
+  let pat = pattern;
+  if (pat.startsWith("/")) pat = pat.slice(1);
+  else if (!pat.slice(0, -1).includes("/")) {
+    // No slash (other than a trailing one): match basename at any depth.
+    // A trailing slash alone matches nothing (directory, non-recursive).
+    if (pat.endsWith("/")) return false;
+    return matchAttrGlob(pat, path.split("/").pop() ?? path);
+  }
+  if (pat.endsWith("/")) return false; // directory pattern: no recursion
+  return matchAttrGlob(pat, path);
+}
+
+function matchAttrGlob(pat: string, target: string): boolean {
+  // DP wildcard match like compileGlob, plus [...] classes; `*`/`?`/class
+  // never cross `/`, `**` crosses, `**/` also matches zero directories.
+  type Tok =
+    | { k: "lit"; ch: string } | { k: "star" } | { k: "any" }
+    | { k: "dirs" } | { k: "q" } | { k: "class"; test: (c: string) => boolean };
+  const toks: Tok[] = [];
+  for (let i = 0; i < pat.length; i++) {
+    const c = pat[i];
+    if (c === "*") {
+      if (pat[i + 1] === "*") {
+        if (pat[i + 2] === "/") { toks.push({ k: "dirs" }); i += 2; }
+        else { toks.push({ k: "any" }); i += 1; }
+      } else toks.push({ k: "star" });
+    } else if (c === "?") toks.push({ k: "q" });
+    else if (c === "\\" && i + 1 < pat.length) toks.push({ k: "lit", ch: pat[++i] });
+    else if (c === "[") {
+      let j = i + 1;
+      const negated = pat[j] === "!" || pat[j] === "^";
+      if (negated) j++;
+      if (pat[j] === "]") j++;
+      while (j < pat.length && pat[j] !== "]") j++;
+      if (j >= pat.length) { toks.push({ k: "lit", ch: c }); continue; }
+      const body = pat.slice(i + 1 + (negated ? 1 : 0), j);
+      const ranges: Array<[string, string]> = [];
+      for (let n = 0; n < body.length; n++) {
+        if (body[n + 1] === "-" && n + 2 < body.length) { ranges.push([body[n], body[n + 2]]); n += 2; }
+        else ranges.push([body[n], body[n]]);
+      }
+      toks.push({ k: "class", test: (ch) =>
+        ch !== "/" && (ranges.some(([lo, hi]) => ch >= lo && ch <= hi) !== negated) });
+      i = j;
+    } else toks.push({ k: "lit", ch: c });
+  }
+  let prev = new Array<boolean>(target.length + 1).fill(false);
+  prev[0] = true;
+  for (const tok of toks) {
+    const cur = new Array<boolean>(target.length + 1).fill(false);
+    const prefix = new Array<boolean>(target.length + 1).fill(false);
+    for (let j = 0; j <= target.length; j++) prefix[j] = prev[j] || (j > 0 && prefix[j - 1]);
+    for (let j = 0; j <= target.length; j++) {
+      if (tok.k === "lit") cur[j] = j > 0 && prev[j - 1] && target[j - 1] === tok.ch;
+      else if (tok.k === "q") cur[j] = j > 0 && prev[j - 1] && target[j - 1] !== "/";
+      else if (tok.k === "class") cur[j] = j > 0 && prev[j - 1] && tok.test(target[j - 1]);
+      else if (tok.k === "star") cur[j] = prev[j] || (j > 0 && cur[j - 1] && target[j - 1] !== "/");
+      else if (tok.k === "any") cur[j] = prev[j] || (j > 0 && cur[j - 1]);
+      else cur[j] = prev[j] || (j > 0 && target[j - 1] === "/" && prefix[j - 1]);
+    }
+    prev = cur;
+  }
+  return prev[target.length];
+}
+
+/**
+ * The `linguist-generated` state for a path: the LAST matching rule in
+ * the file wins (git semantics). `undefined` = no rule decides, so the
+ * built-in generated heuristic applies.
+ */
+export function linguistGenerated(
+  filename: string,
+  rules: GitattributesRule[],
+): boolean | undefined {
+  let state: boolean | undefined;
+  for (const rule of rules)
+    if (matchGitattributesPattern(rule.pattern, filename)) state = rule.generated;
+  return state;
+}
+
 /** Strip HTML comments and template boilerplate before measuring a body. */
 export function stripTemplate(body: string): string {
   return body
@@ -530,13 +675,18 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
   const ignoredSet = new Set(allFiles.filter((f) => ignoreMatchers.some((m) => m(f.filename))));
   const ignored = [...ignoredSet];
   const visible = allFiles.filter((f) => !ignoredSet.has(f));
-  const generated = visible.filter((f) => GENERATED.test(f.filename));
+  const attrRules = typeof pr?.gitattributes === "string"
+    ? parseGitattributes(pr.gitattributes) : [];
+  // linguist-generated (base branch) decides when present; an explicit
+  // -linguist-generated overrides the heuristic, !…/no rule falls back.
+  const isGen = (f: PrFile) => linguistGenerated(f.filename, attrRules) ?? GENERATED.test(f.filename);
+  const generated = visible.filter(isGen);
   // A pure rename (moved, zero lines changed) is not review volume: a
   // 60-file directory move must not read as a huge untested diff. Renames
   // with edits still count; CI/binary checks below still see every file.
   const isPureRename = (f: PrFile) => f.status === "renamed" && lines(f) === 0;
   const renamed = visible.filter(isPureRename);
-  const counted = visible.filter((f) => !GENERATED.test(f.filename) && !isPureRename(f));
+  const counted = visible.filter((f) => !isGen(f) && !isPureRename(f));
 
   const additions = counted.reduce((s, f) => s + num(f.additions), 0);
   const deletions = counted.reduce((s, f) => s + num(f.deletions), 0);

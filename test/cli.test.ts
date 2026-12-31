@@ -132,3 +132,18 @@ test("CLI: bad usage/input/config exit 2 with a friendly error", () => {
     assert.ok(r.stderr.includes("oss-signal-gate: error:"), r.stderr);
   }
 });
+
+test("CLI: --gitattributes marks linguist-generated paths as generated", () => {
+  const pr = writeJson("gen.json", {
+    title: "feat: regenerate the API client bindings",
+    body: "Fixes #12. Verified with npm test.",
+    files: [{ filename: "src/api/client.ts", additions: 3000, deletions: 0 }],
+  });
+  const ga = join(dir, "gitattributes.txt");
+  writeFileSync(ga, "src/api/** linguist-generated\n");
+  const withGa = run([pr, "--gitattributes", ga, "--format", "json"]);
+  assert.equal(withGa.status, 0);
+  assert.equal(JSON.parse(withGa.stdout).stats.generatedFiles, 1);
+  // Missing attributes file is a usage error, not silently ignored.
+  assert.equal(run([pr, "--gitattributes", join(dir, "nope")]).status, 2);
+});

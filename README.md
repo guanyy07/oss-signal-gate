@@ -170,7 +170,11 @@ argue about.
 Notes:
 
 - "Counted" files exclude generated/lock/snapshot files (`package-lock.json`,
-  `yarn.lock`, `Cargo.lock`, `go.sum`, `*.snap`, `vendor/`, `generated/`, …),
+  `yarn.lock`, `Cargo.lock`, `go.sum`, `*.snap`, `vendor/`, `generated/`, …)
+  and paths your repo marks `linguist-generated` in `.gitattributes` (the
+  Action reads it from the PR **base** branch, so a PR cannot mark its own
+  code generated; `-linguist-generated` overrides the built-in heuristic,
+  and CI/binary signals still see every file),
   pure renames (`status: "renamed"` with zero line changes — a 60-file
   directory move is not a huge diff; renames with edits still count, and
   renaming a file into `.github/workflows/` still fires
@@ -389,7 +393,7 @@ single-digit ms even at GitHub's 3,000-file API cap) is the point.
 
 ## Roadmap
 
-- [ ] `.gitattributes` `linguist-generated` awareness
+- [x] `.gitattributes` `linguist-generated` awareness
 - [ ] Contributor-history signals (first PR, prior merged PRs)
 - [x] False-positive benchmark set from real OSS repos (`test/fixtures/real-prs.json`)
 - [ ] Repo constraint checks (CODEOWNERS paths, forbidden dirs)

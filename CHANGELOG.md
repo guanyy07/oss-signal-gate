@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `.gitattributes` `linguist-generated` awareness: paths the repo marks
+  generated count as generated (last matching rule wins; gitignore-style
+  patterns incl. character classes; `-linguist-generated`/`=false`
+  overrides the built-in heuristic, `!…` falls back to it). The Action
+  and `--gitattributes` read it from the PR base branch, never the head,
+  so a PR cannot mark its own code generated; CI/binary signals still
+  see every file. Library input: `gitattributes` text field.
 - `.signal-gate.yml`: rules externalized in YAML (zero-dependency subset
   parser with line-numbered errors; snake_case keys). CLI auto-loads it
   ahead of `.oss-signal-gate.json`; the Action auto-discovers it on the

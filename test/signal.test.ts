@@ -770,3 +770,53 @@ test("generatedHeavy/heavyDeletions thresholds are configurable and validated", 
     assert.throws(() => analyzePr(pr, bad), ConfigError, JSON.stringify(bad));
   }
 });
+
+test(".gitattributes linguist-generated counts as generated, last rule wins", () => {
+  const big = { filename: "src/api/client.ts", additions: 3000, deletions: 0 };
+  const base = { title: "feat: regenerate the API client bindings", body: goodBody, files: [big] };
+  // Without attributes it is a huge untested code diff.
+  assert.ok(ids(base).includes("huge-diff"));
+  // Marked generated on the base branch: excluded from counted stats.
+  const marked = analyzePr({ ...base, gitattributes: "src/api/** linguist-generated\n" });
+  assert.equal(marked.stats.generatedFiles, 1);
+  assert.equal(marked.stats.countedFiles, 0);
+  assert.ok(!marked.signals.some((s) => s.id === "huge-diff"));
+  assert.ok(marked.signals.some((s) => s.id === "generated-heavy"));
+  // Last matching rule wins; -linguist-generated re-counts it.
+  const unmarked = analyzePr({
+    ...base,
+    gitattributes: "src/api/** linguist-generated\nsrc/api/client.ts -linguist-generated\n",
+  });
+  assert.equal(unmarked.stats.countedFiles, 1);
+  // Explicit =false overrides even the built-in heuristic (vendor/ here),
+  // and !linguist-generated falls back to that heuristic.
+  const vendor = { filename: "vendor/lib.js", additions: 10, deletions: 0 };
+  const pr = { title: "fix: patch the vendored parser by hand", body: goodBody, files: [vendor] };
+  assert.equal(analyzePr(pr).stats.generatedFiles, 1);
+  assert.equal(analyzePr({ ...pr, gitattributes: "vendor/** linguist-generated=false" }).stats.countedFiles, 1);
+  assert.equal(analyzePr({ ...pr, gitattributes: "vendor/** !linguist-generated" }).stats.generatedFiles, 1);
+});
+
+test(".gitattributes pattern semantics: basename, anchoring, classes, comments", () => {
+  const check = (gitattributes: string, filename: string) =>
+    analyzePr({
+      title: "chore: refresh generated output files", body: goodBody,
+      files: [{ filename, additions: 5, deletions: 0 }], gitattributes,
+    }).stats.generatedFiles === 1;
+  assert.ok(check("*.pb.cc linguist-generated", "a/b/c.pb.cc"));       // basename anywhere
+  assert.ok(check("/gen/** linguist-generated", "gen/x.ts"));          // root-anchored
+  assert.ok(!check("/gen/** linguist-generated", "src/gen/x.ts"));     // …not nested
+  assert.ok(check("docs/[a-z]*.html linguist-generated", "docs/api.html"));
+  assert.ok(!check("docs/[a-z]*.html linguist-generated", "docs/API.html"));
+  assert.ok(!check("# *.ts linguist-generated", "src/a.ts"));          // comment
+  assert.ok(!check("[attr]gen linguist-generated\n*.ts gen", "src/a.ts")); // macro not resolved
+  assert.ok(!check("src/*.ts text", "src/a.ts"));                      // other attrs ignored
+  assert.ok(!check("build/ linguist-generated", "build/x.js"));        // dir pattern: no recursion
+  // A workflow marked generated still fires the CI signal.
+  const ci = ids({
+    title: "ci: regenerate the release workflow file", body: goodBody,
+    files: [{ filename: ".github/workflows/release.yml", additions: 50, deletions: 0 }],
+    gitattributes: ".github/workflows/** linguist-generated",
+  });
+  assert.ok(ci.includes("ci-workflow-changed"));
+});

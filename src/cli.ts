@@ -31,6 +31,9 @@ Options:
                          Exit 1 when a signal at/above this severity fires
                          (default: never). The card is printed either way.
   --config <path>        Config file: .signal-gate.yml (YAML) or JSON
+  --gitattributes <path> .gitattributes from the PR base branch; its
+                         linguist-generated paths count as generated
+                         (never take this from the PR head)
   --no-config            Do not auto-load ./.signal-gate.yml / ./.oss-signal-gate.json
   -h, --help             Show this help and exit 0
   --version              Print version and exit 0
@@ -69,6 +72,7 @@ interface Options {
   format: "md" | "json";
   failOn: "alert" | "warn" | "never";
   configPath?: string;
+  gitattributesPath?: string;
   noConfig: boolean;
 }
 
@@ -98,6 +102,8 @@ function parseArgs(args: string[]): Options {
       else fail(`--fail-on must be "alert", "warn" or "never", got "${v}".`);
     } else if (arg === "--config") {
       opts.configPath = takeValue("--config");
+    } else if (arg === "--gitattributes") {
+      opts.gitattributesPath = takeValue("--gitattributes");
     } else if (arg === "--no-config") {
       opts.noConfig = true;
     } else if (["--comment", "--sticky-comment", "--auto-close", "--close", "--label", "--auto-label"].includes(arg)) {
@@ -135,6 +141,9 @@ function parsePr(raw: string): PullRequestInput {
   if (typeof pr.title !== "string") fail('input "title" must be a string.');
   if (pr.body !== undefined && pr.body !== null && typeof pr.body !== "string")
     fail('input "body" must be a string or null.');
+  if (pr.gitattributes !== undefined && pr.gitattributes !== null &&
+      typeof pr.gitattributes !== "string")
+    fail('input "gitattributes" must be a string or null.');
   if (!Array.isArray(pr.files)) fail('input "files" must be an array.');
   for (const [i, f] of pr.files.entries()) {
     if (typeof f !== "object" || f === null) fail(`input files[${i}] must be an object.`);
@@ -186,6 +195,13 @@ const opts = parseArgs(process.argv.slice(2));
 if (!opts.input) fail("missing input file (or \"-\" for stdin).");
 
 const pr = parsePr(readInput(opts.input));
+if (opts.gitattributesPath) {
+  try {
+    pr.gitattributes = readFileSync(opts.gitattributesPath, "utf8");
+  } catch (err) {
+    fail(`cannot read gitattributes "${opts.gitattributesPath}": ${(err as Error).message}`);
+  }
+}
 const config = loadConfig(opts);
 let analysis;
 try {

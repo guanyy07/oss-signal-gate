@@ -90,12 +90,26 @@ runs:
           fetch_config ".signal-gate.yml" || fetch_config ".oss-signal-gate.json" \
             || echo "No .signal-gate.yml / .oss-signal-gate.json on base branch; using defaults."
         fi
+        # .gitattributes from the BASE branch too: linguist-generated
+        # paths count as generated, and a PR must not mark its own code
+        # generated to dodge the size signals. Absent is fine.
+        GA_ARGS=()
+        if gh api -H "Accept: application/vnd.github.raw+json" \
+             "repos/${REPO}/contents/.gitattributes?ref=${BASE_SHA}" \
+             > /tmp/osg-gitattributes 2>/tmp/osg-ga.err; then
+          GA_ARGS=(--gitattributes /tmp/osg-gitattributes)
+          echo "Using .gitattributes from base branch."
+        elif ! grep -q "404" /tmp/osg-ga.err; then
+          echo "::error::Failed to fetch .gitattributes from base branch:"
+          cat /tmp/osg-ga.err
+          exit 2
+        fi
         # Write the card to the step summary first (the only output surface),
         # then propagate the exit code so fail-on really fails the job
         # (1 = gate tripped, 2 = bad input/config).
         set +e
         node "${{ github.action_path }}/dist/src/cli.js" /tmp/osg-input.json \
-          --format "${FORMAT}" --fail-on "${FAIL_ON}" "${CONFIG_ARGS[@]}" \
+          --format "${FORMAT}" --fail-on "${FAIL_ON}" "${CONFIG_ARGS[@]}" "${GA_ARGS[@]}" \
           > /tmp/osg-card.out 2>/tmp/osg-cli.err
         code=$?
         set -e
