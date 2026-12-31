@@ -40,7 +40,7 @@ jobs:
   signal:
     runs-on: ubuntu-latest
     steps:
-      - uses: guanyy07/oss-signal-gate@v0
+      - uses: guanyy07/oss-signal-gate@v1
         with:
           fail-on: never   # alert | warn | never — start with never
 ```
@@ -134,8 +134,8 @@ argue about.
 |---|---|---|
 | `huge-diff` | 🚨 alert | Counted files/lines exceed the `huge` threshold (default >50 files or >2000 lines). Suppresses `large-diff`. |
 | `large-diff` | ⚠️ warn | Counted files/lines exceed the `large` threshold (default >20 files or >800 lines). |
-| `code-without-tests` | ⚠️ warn | ≥1 code file changed, no test file touched. Skipped when `requireTests: false`. |
-| `empty-description` | ⚠️ warn | Body shorter than `minBodyLength` (default 20) after stripping HTML comments, headings, and empty checkboxes. |
+| `code-without-tests` | ⚠️ warn | ≥1 code file changed, no test file touched. Docs/legal/deps/infra/type-declaration/config files don't count as code. Skipped when `requireTests: false`. |
+| `empty-description` | ⚠️ warn / ℹ️ info | Body shorter than `minBodyLength` (default 20) after stripping HTML comments, headings, and empty checkboxes. Downgraded to info when the title is specific and an issue is linked (a refs-only body is thin, not empty). |
 | `ci-workflow-changed` | ⚠️ warn | `.github/workflows/**`, `.github/actions/**`, `.gitlab-ci.yml`, `.circleci/**`, `azure-pipelines.yml`, `Jenkinsfile`, or `.travis.yml` changed. |
 | `files-truncated` | ⚠️ warn | PR's `changed_files` exceeds the listed files (GitHub caps the files API at 3,000), so size signals are a lower bound. |
 | `binary-files` | ℹ️ info / ⚠️ warn | Binary-extension files changed. Info for media/docs assets; warn for executables/archives (`.exe`, `.dll`, `.so`, `.zip`, `.wasm`, …). |
@@ -143,9 +143,10 @@ argue about.
 | `tests-only` | ℹ️ info | Every counted file is a test/fixture. Usually a quick review. |
 | `generated-heavy` | ℹ️ info | ≥80% of changed lines (and ≥500 lines) are generated/lock/snapshot churn, excluded from size signals. |
 | `heavy-deletions` | ℹ️ info | ≥200 counted deletions and deletions ≥ 4× additions. Often healthy dead-code removal — confirming intent. |
-| `no-verification` | ℹ️ info | Description never mentions testing/verification/repro (incl. 测试/验证）. |
-| `no-linked-issue` | ℹ️ info | No `#123`, issue URL, or fixes/closes/resolves reference in the description. |
+| `no-verification` | ℹ️ info | Description never mentions testing/verification/repro (incl. 测试/验证） **and** no test file was touched. A bare "screenshot" claim doesn't count — actual image markup does. Skipped for docs-only/CI-only PRs. |
+| `no-linked-issue` | ℹ️ info | No `#123`, issue URL, fixes/closes/resolves/refs reference, or external-tracker link in the **title or** description (Django-style `Refs #33718 -- …` counts). Skipped for docs-only/CI-only PRs. |
 | `docs-only-fix` | ℹ️ info | Only documentation changed but the title says "fix". Often legitimate. |
+| `deps-changed` | ℹ️ info | Dependency manifest changed (`package.json`, `go.mod`, `Gemfile`, `requirements*.txt`, …) by a human. New dependencies are a supply-chain surface; routine bot bumps are exempt. |
 
 Notes:
 
@@ -255,16 +256,43 @@ No. The CLI is fully offline. The Action talks only to the GitHub API for
 your own repository, using the workflow's read-only token.
 
 **What about monorepos where tests live elsewhere?**
-Test detection covers `test/`, `tests/`, `__tests__/`, `spec/`, fixtures, and
-`*.test.*` / `*.spec.*` / `*_test.*` files. If your layout differs, set
-`requireTests: false` or disable `code-without-tests` for now.
+Test detection covers `test/`, `tests/`, `__tests__/`, `spec/`, `e2e/`,
+`testdata/`, fixtures, `*.test.*` / `*.spec.*` / `*_test.*` / `*_spec.*`,
+`test_*.py`, `conftest.py`, and `*Test.java`-style names. If your layout
+differs, set `requireTests: false` or disable `code-without-tests` for now.
+
+## Validated on real PRs
+
+Before v1.0.0 the engine was run against 47 real PRs (29 merged +
+18 closed-unmerged) from express, Flask, GitHub CLI, Vite, Django, and
+Node.js, and the false positives found there drove the v1 fixes:
+`no-verification` firing on PRs that touched tests (11/29 merged → 4/29),
+issue references living in titles being missed (7/29 → 3/29), Dependabot
+`go.mod` bumps flagged as code-without-tests, and `.d.ts`-only PRs
+demanding tests. A curated, anonymized subset is kept as a regression
+fixture in [`test/fixtures/real-prs.json`](test/fixtures/real-prs.json).
+
+Honest limit, also from that corpus: Flask PRs its maintainers labelled
+`[rejected AI]` were well-formed (tests, docs, descriptions) and correctly
+produced **low** attention. Signal Gate triages review effort; it does not
+and cannot judge whether a change is *right*. A polished-but-wrong PR
+passes — that's what human review is for.
+
+Real output for a merged Vite PR whose entire body was `refs #24341 #24308`:
+
+```markdown
+**Maintainer attention: medium** · 1 counted file(s) (+7/-2), generated/lock/ignored files excluded.
+
+- ⚠️ **Code changed, no tests touched** — 1 code file(s) changed and no test file was added or updated.
+- ℹ️ **Very short PR description** — Description is 18 character(s) after stripping template boilerplate (minimum 20), but the title/body links an issue and the title is specific.
+```
 
 ## Roadmap
 
 - [ ] Sticky PR comment via artifact + privileged comment job
 - [ ] `.gitattributes` `linguist-generated` awareness
 - [ ] Contributor-history signals (first PR, prior merged PRs)
-- [ ] False-positive benchmark set from real OSS repos
+- [x] False-positive benchmark set from real OSS repos (`test/fixtures/real-prs.json`)
 - [ ] Repo constraint checks (CODEOWNERS paths, forbidden dirs)
 - [ ] Per-path thresholds for monorepos
 

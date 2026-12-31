@@ -1,6 +1,6 @@
 {
   "name": "oss-signal-gate",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Explainable, deterministic PR signals for maintainers. No LLM guessing, no auto-close.",
   "type": "module",
   "main": "dist/src/index.js",
@@ -35,7 +35,10 @@
     "triage",
     "ci",
     "pr-signals",
-    "oss"
+    "oss",
+    "ai-slop",
+    "dependabot",
+    "supply-chain"
   ],
   "homepage": "https://github.com/guanyy07/oss-signal-gate#readme",
   "bugs": {

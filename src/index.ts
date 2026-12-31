@@ -1,4 +1,4 @@
-export const VERSION = "0.1.0";
+export const VERSION = "1.0.0";
 
 export interface PrFile {
   filename: string;
@@ -40,6 +40,7 @@ export const SIGNAL_IDS = [
   "generated-heavy",
   "heavy-deletions",
   "files-truncated",
+  "deps-changed",
 ] as const;
 export type SignalId = (typeof SIGNAL_IDS)[number];
 
@@ -216,20 +217,37 @@ export interface Analysis {
 }
 
 const GENERATED =
-  /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock|poetry\.lock)$|\.snap$|(^|\/)(vendor|generated|__generated__)\//;
-const TEST_FILE = /(^|\/)(test|tests|__tests__|spec|fixtures?)\/|\.(test|spec)\.[a-z]+$|_test\.[a-z]+$/i;
-const DOC_FILE = /\.(md|mdx|rst|txt)$|(^|\/)docs?\//i;
-const CONFIG_FILE = /\.(json|ya?ml|toml|ini|cfg)$|(^|\/)\.[a-z]+rc/i;
-const CI_FILE =
-  /^\.github\/(workflows|actions)\//i;
+  /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock|poetry\.lock)$|\.lock$|\.snap$|(^|\/)(vendor|generated|__generated__|__snapshots__)\/|\.pb\.go$|_generated\.[a-z]+$|zz_generated\./;
+// Note: *.min.js is deliberately NOT generated — a minified-only change with
+// no source change is exactly where a backdoor would hide; it counts as code.
+const TEST_FILE =
+  /(^|\/)(test|tests|__tests__|spec|fixtures?|testdata|__mocks__|e2e|integration-tests?)\/|\.(test|spec)\.[a-z]+$|_test\.[a-z]+$|_spec\.[a-z]+$|(^|\/)test_[^/]+\.py$|(^|\/)conftest\.py$|(Test|Tests|IT)\.(java|kt|cs|scala)$/i;
+const DOC_FILE =
+  /\.(md|mdx|rst|txt|adoc|pod)$|(^|\/)docs?\/|(^|\/)(README|CHANGELOG|CHANGES|CONTRIBUTING|AUTHORS)(\.[a-z]+)?$/i;
+const LEGAL_FILE = /(^|\/)(LICENSE|LICENCE|COPYING|NOTICE)([-.][a-z0-9.-]+)?$/i;
+const DEPS_FILE =
+  /(^|\/)(package\.json|go\.mod|Gemfile|Pipfile|composer\.json|Cargo\.toml|pyproject\.toml|pom\.xml|build\.gradle(\.kts)?|Podfile|pubspec\.yaml|mix\.exs)$|(^|\/)requirements[^/]*\.txt$|\.csproj$/i;
+const INFRA_FILE =
+  /(^|\/)(Makefile|Dockerfile(\.[a-z]+)?|CMakeLists\.txt|\.gitignore|\.dockerignore|\.gitattributes|\.editorconfig|settings\.gradle(\.kts)?)$/i;
+const TYPES_FILE = /\.d\.ts$|\.pyi$/i;
+const CONFIG_FILE =
+  /\.(json|ya?ml|toml|ini|cfg|properties)$|(^|\/)\.[a-z]+rc|(^|\/)[^/]+\.config\.(js|ts|mjs|cjs)$|(^|\/)\.(eslintignore|prettierignore|npmrc|nvmrc|node-version)$/i;
+const CI_FILE = /^\.github\/(workflows|actions)\//i;
 const CI_FILE_ALT =
-  /(^|\/)(\.gitlab-ci\.yml|azure-pipelines\.ya?ml|Jenkinsfile|\.travis\.yml)$|(^|\/)\.circleci\//i;
+  /(^|\/)(\.gitlab-ci\.yml|azure-pipelines\.ya?ml|Jenkinsfile|\.travis\.yml|renovate\.json)$|(^|\/)\.circleci\/|(^|\/)\.github\/(dependabot|renovate)\.ya?ml$/i;
 const BINARY_EXT =
-  /\.(png|jpe?g|gif|webp|ico|pdf|zip|tar|gz|tgz|bz2|xz|7z|rar|exe|dll|so|dylib|bin|jar|war|class|wasm|mp3|mp4|mov|woff2?|ttf|otf|eot)$/i;
+  /\.(png|jpe?g|gif|webp|avif|ico|pdf|zip|tar|gz|tgz|bz2|xz|7z|rar|exe|dll|so|dylib|bin|jar|war|class|wasm|mp3|mp4|mov|woff2?|ttf|otf|eot|parquet|onnx|pyc)$/i;
 const EXECUTABLE_EXT = /\.(exe|dll|so|dylib|bin|jar|war|class|wasm|zip|tar|gz|tgz|7z|rar)$/i;
 
-export function categorize(filename: string): "test" | "docs" | "config" | "code" {
+export type FileCategory =
+  | "test" | "docs" | "legal" | "deps" | "infra" | "types" | "config" | "code";
+
+export function categorize(filename: string): FileCategory {
   if (TEST_FILE.test(filename)) return "test";
+  if (LEGAL_FILE.test(filename)) return "legal";
+  if (DEPS_FILE.test(filename)) return "deps";
+  if (INFRA_FILE.test(filename)) return "infra";
+  if (TYPES_FILE.test(filename)) return "types";
   if (DOC_FILE.test(filename)) return "docs";
   if (CONFIG_FILE.test(filename)) return "config";
   return "code";
@@ -249,6 +267,7 @@ export function isBinaryFile(filename: string): boolean {
 export function stripTemplate(body: string): string {
   return body
     .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<!--[\s\S]*$/, " ") // unclosed template comment swallows the rest
     .split("\n")
     .filter((line) => {
       const t = line.trim();
@@ -272,6 +291,9 @@ function isVagueTitle(title: string, minLength: number): boolean {
   const stripped = title.replace(/^\w+(\([^)]*\))?!?:\s*/, "").trim();
   if (/^v?\d+\.\d+\.\d+/.test(stripped)) return false; // release/version bump
   if (/#\d+/.test(stripped)) return false; // "Fix #123" says enough
+  // CJK titles carry more meaning per character: "修复空指针" is specific.
+  const cjk = (stripped.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) ?? []).length;
+  if (cjk >= 4) return false;
   const words = stripped.toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/).filter(Boolean);
   if (words.length > 0 && words.every((w) => GENERIC_TITLE_WORDS.has(w))) return true;
   return stripped.length < minLength;
@@ -282,8 +304,14 @@ function isBot(pr: PullRequestInput): boolean {
   return pr.user?.type === "Bot" || login.endsWith("[bot]");
 }
 
+/** Titles/filenames are attacker-controlled text rendered into Markdown. */
+function sanitizeInline(text: string, max = 120): string {
+  const clean = text.replace(/[`\r\n]+/g, " ").trim();
+  return clean.length > max ? `${clean.slice(0, max)}…` : clean;
+}
+
 function listFiles(files: PrFile[], max = 5): string {
-  const names = files.slice(0, max).map((f) => `\`${f.filename.replace(/`/g, "'")}\``);
+  const names = files.slice(0, max).map((f) => `\`${sanitizeInline(f.filename)}\``);
   const extra = files.length > max ? ` and ${files.length - max} more` : "";
   return names.join(", ") + extra;
 }
@@ -291,14 +319,21 @@ function listFiles(files: PrFile[], max = 5): string {
 export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis {
   const cfg = resolveConfig(configInput);
   const disabled = new Set(cfg.disableSignals);
-  const allFiles = Array.isArray(pr.files) ? pr.files : [];
+  const title = typeof pr?.title === "string" ? pr.title : "";
+  const rawBody = typeof pr?.body === "string" ? pr.body : "";
+  // Tolerate malformed entries from non-CLI callers instead of crashing.
+  const allFiles = (Array.isArray(pr?.files) ? pr.files : []).filter(
+    (f) => f && typeof f.filename === "string" && f.filename !== "",
+  );
+  const lines = (f: PrFile) =>
+    Math.max(0, f.additions || 0) + Math.max(0, f.deletions || 0);
   const ignored = allFiles.filter((f) => cfg.ignorePaths.some((p) => matchGlob(p, f.filename)));
   const visible = allFiles.filter((f) => !ignored.includes(f));
   const generated = visible.filter((f) => GENERATED.test(f.filename));
   const counted = visible.filter((f) => !GENERATED.test(f.filename));
 
-  const additions = counted.reduce((s, f) => s + (f.additions || 0), 0);
-  const deletions = counted.reduce((s, f) => s + (f.deletions || 0), 0);
+  const additions = counted.reduce((s, f) => s + Math.max(0, f.additions || 0), 0);
+  const deletions = counted.reduce((s, f) => s + Math.max(0, f.deletions || 0), 0);
   const categories: Record<string, number> = {};
   for (const f of counted)
     categories[categorize(f.filename)] = (categories[categorize(f.filename)] ?? 0) + 1;
@@ -371,8 +406,18 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
     });
   }
 
-  const generatedLines = generated.reduce((s, f) => s + (f.additions || 0) + (f.deletions || 0), 0);
-  const totalLines = visible.reduce((s, f) => s + (f.additions || 0) + (f.deletions || 0), 0);
+  const bot = isBot(pr);
+  const depsFiles = counted.filter((f) => categorize(f.filename) === "deps");
+  if (!bot && depsFiles.length > 0)
+    push({
+      id: "deps-changed",
+      severity: "info",
+      title: "Dependency manifest changed",
+      detail: `${depsFiles.length} manifest(s) changed: ${listFiles(depsFiles)}. New/renamed dependencies are a supply-chain surface (typosquats, install scripts, source overrides) — worth confirming each addition is intended. Routine bot bumps are exempt.`,
+    });
+
+  const generatedLines = generated.reduce((s, f) => s + lines(f), 0);
+  const totalLines = visible.reduce((s, f) => s + lines(f), 0);
   if (generatedLines >= 500 && totalLines > 0 && generatedLines / totalLines >= 0.8)
     push({
       id: "generated-heavy",
@@ -389,44 +434,59 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
       detail: `+${additions}/-${deletions} counted lines. Often healthy dead-code removal or a revert — confirming nothing still depends on what was removed.`,
     });
 
-  const bot = isBot(pr);
-  const body = stripTemplate(pr.body ?? "");
-  if (!bot && isVagueTitle(pr.title ?? "", cfg.minTitleLength))
+  const body = stripTemplate(rawBody);
+  if (!bot && isVagueTitle(title, cfg.minTitleLength))
     push({
       id: "vague-title",
       severity: "info",
       title: "Vague or very short title",
-      detail: `Title "${(pr.title ?? "").replace(/`/g, "'")}" does not say what changed. A specific title helps triage and changelogs.`,
+      detail: `Title "${sanitizeInline(title)}" does not say what changed. A specific title helps triage and changelogs.`,
     });
 
+  const docsOnly = counted.length > 0 && counted.every((f) => categorize(f.filename) === "docs");
+  const ciOnly = counted.length > 0 && counted.every((f) => isCiFile(f.filename));
+  // Issue references live in titles too (Django: "Refs #33718 -- ..."),
+  // and in trailers / external trackers, not only in the body.
+  const ISSUE_REF =
+    /#\d+|https?:\/\/\S+\/(issues|pull)\/\d+|\b(fixes|closes|resolves|refs|backport-of)\b:?|https?:\/\/\S*(jira|linear\.app|bugzilla|trac)\S*/i;
+  const hasIssueRef = ISSUE_REF.test(title) || ISSUE_REF.test(body);
+
   if (!bot) {
-    if (body.length < cfg.minBodyLength)
+    if (body.length < cfg.minBodyLength) {
+      // A refs-only body ("refs #24341") plus a specific title is thin but
+      // not information-free: info, not warn (vitejs/vite#24383).
+      const linked = hasIssueRef && !isVagueTitle(title, cfg.minTitleLength);
       push({
         id: "empty-description",
-        severity: "warn",
-        title: "Missing PR description",
-        detail: `Description is ${body.length} character(s) after stripping template boilerplate (minimum ${cfg.minBodyLength}); reviewers cannot tell what or why.`,
+        severity: linked ? "info" : "warn",
+        title: linked ? "Very short PR description" : "Missing PR description",
+        detail: `Description is ${body.length} character(s) after stripping template boilerplate (minimum ${cfg.minBodyLength})${linked ? ", but the title/body links an issue and the title is specific" : "; reviewers cannot tell what or why"}.`,
       });
-    else {
-      if (!/(test|verif|repro|验证|测试)/i.test(body))
+    } else if (!docsOnly && !ciOnly) {
+      // Verification: touching tests is itself evidence (CI runs them);
+      // a bare "screenshot" claim is not — require actual image markup.
+      const verified =
+        testCount > 0 ||
+        /(test|verif|repro|checked|passing|passes|验证|测试)/i.test(body) ||
+        /!\[[^\]]*\]\(|user-attachments\//i.test(body);
+      if (!verified)
         push({
           id: "no-verification",
           severity: "info",
           title: "No verification note",
-          detail: "Description does not mention how the change was tested or verified.",
+          detail: "Description does not mention how the change was tested or verified, and no test file was touched.",
         });
-      if (!/(#\d+|https?:\/\/\S+\/(issues|pull)\/\d+|fixes|closes|resolves)/i.test(body))
+      if (!hasIssueRef)
         push({
           id: "no-linked-issue",
           severity: "info",
           title: "No linked issue",
-          detail: "No issue reference found in the description.",
+          detail: "No issue reference found in the title or description.",
         });
     }
   }
 
-  const docsOnly = counted.length > 0 && counted.every((f) => categorize(f.filename) === "docs");
-  if (docsOnly && /\bfix(es|ed)?\b|修复/i.test(pr.title ?? ""))
+  if (docsOnly && /\bfix(es|ed)?\b|修复/i.test(title))
     push({
       id: "docs-only-fix",
       severity: "info",

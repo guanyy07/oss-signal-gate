@@ -1,0 +1,885 @@
+{
+ "_about": "Real PR metadata captured 2026-12-31 via gh api from 6 public repos (29 merged + 18 closed-unmerged evaluated; curated subset below). User logins anonymized; bodies truncated. expectPresent/expectAbsent are regression assertions, not exact signal sets.",
+ "cases": [
+  {
+   "source": "expressjs/express#6689",
+   "merged": true,
+   "note": "28-file examples PR: size signal is a true positive",
+   "expectPresent": [
+    "large-diff"
+   ],
+   "expectAbsent": [
+    "huge-diff",
+    "code-without-tests"
+   ],
+   "pr": {
+    "title": "examples: fix input validation, escaping and error handling",
+    "body": "Fixes several bugs in the examples, and makes them follow our security guides. They are not published to npm, so this does not affect Express itself, but people copy them as a starting point.\n\n| Example | Problem | Fix |\n| --- | --- | --- |\n| markdown, view-constructor | The `{name}` regular expression takes quadratic time on input with many `{` | Do not allow `{` in names |\n| route-separation, mvc | `PUT` with `__proto__` as the id modified `Array.prototype` | Parse the id as a number |\n| resource | `/users/push` responded with a 500 and `/users/length` with `6` | Parse the id as a number |\n| params, route-middleware | `/user/length` was accepted as a user | Parse the id as a number |\n| auth, cookies, route-separation | Redirected to the URL in the `Referrer` header | Redirect to a fixed path |\n| auth | The password was logged, and visible in the form | Do not log it, and use a password input |\n| cookies | The cookie did not set `HttpOnly` or `SameSite` | Set them |\n| error-pages | The error message was shown even with \"verbose errors\" disabled | Only show it when enabled |\n| web-service | `toString` responded with a 500 and `__proto__` with `200 {}` | Use a `Map` |\n| web-service | The message of any error was sent to the client | Only send the messages of our own errors |\n| online | The `User-Agent` was added to the HTML without escaping | Escape it |\n| vhost | The `:sub` parameter was sent as HTML | Send it as plain text |\n| view-constructor | A network error crashed the p",
+    "changed_files": 28,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "examples/README.md",
+      "additions": 3,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/auth/index.js",
+      "additions": 2,
+      "deletions": 2,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/auth/views/login.ejs",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/cookies/index.js",
+      "additions": 3,
+      "deletions": 3,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/error-pages/views/500.ejs",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/markdown/index.js",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/mvc/controllers/pet/index.js",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/mvc/controllers/user-pet/index.js",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/mvc/controllers/user/index.js",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/online/index.js",
+      "additions": 2,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/params/index.js",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/resource/index.js",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/route-middleware/index.js",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/route-separation/user.js",
+      "additions": 2,
+      "deletions": 2,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/vhost/index.js",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/view-constructor/github-view.js",
+      "additions": 19,
+      "deletions": 3,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/view-constructor/index.js",
+      "additions": 3,
+      "deletions": 2,
+      "status": "modified"
+     },
+     {
+      "filename": "examples/web-service/index.js",
+      "additions": 14,
+      "deletions": 9,
+      "status": "modified"
+     },
+     {
+      "filename": "test/acceptance/auth.js",
+      "additions": 1,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "test/acceptance/cookies.js",
+      "additions": 5,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "test/acceptance/error-pages.js",
+      "additions": 24,
+      "deletions": 2,
+      "status": "modified"
+     },
+     {
+      "filename": "test/acceptance/mvc.js",
+      "additions": 38,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "test/acceptance/params.js",
+      "additions": 8,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "test/acceptance/resource.js",
+      "additions": 16,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "test/acceptance/route-separation.js",
+      "additions": 17,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "test/acceptance/vhost.js",
+      "additions": 8,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "test/acceptance/view-constructor.js",
+      "additions": 53,
+      "deletions": 0,
+      "status": "added"
+     },
+     {
+      "filename": "test/acceptance/web-service.js",
+      "additions": 19,
+      "deletions": 1,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "expressjs/express#7573",
+   "merged": true,
+   "note": "CI-only PR: no description nagging on top of the CI warn",
+   "expectPresent": [
+    "ci-workflow-changed"
+   ],
+   "expectAbsent": [
+    "no-verification",
+    "no-linked-issue",
+    "code-without-tests"
+   ],
+   "pr": {
+    "title": "ci: build with node v27",
+    "body": "let's wait for stable release- https://github.com/nodejs/node/releases\r\n\r\n<!--\r\nThank you for your pull request. Please provide a description and \r\nnote the Certificate of Origin below. \r\n\r\n-->\r\n\r\n<!--\r\nDeveloper's Certificate of Origin 1.1\r\n\r\nBy making a contribution to this project, I certify that:\r\n\r\n(a) The contribution was created in whole or in part by me and I\r\n    have the right to submit it under the open source license\r\n    indicated in the file; or\r\n\r\n(b) The contribution is based upon previous work that, to the best\r\n    of my knowledge, is covered under an appropriate open source\r\n    license and I have the right under that license to submit that\r\n    work with modifications, whether created in whole or in part\r\n    by me, under the same open source license (unless I am\r\n    permitted to submit under a different license), as indicated\r\n    in the file; or\r\n\r\n(c) The contribution was provided directly to me by some other\r\n    person who certified (a), (b) or (c) and I have not modified\r\n    it.\r\n\r\n(d) I understand and agree that this project and the contribution\r\n    are public and that a record of the contribution (including all\r\n    personal information I submit with it, including my sign-off) is\r\n    maintained indefinitely and may be redistributed consistent with\r\n    this project or the open source license(s) involved.\r\n-->\r\n",
+    "changed_files": 1,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": ".github/workflows/alpha.yml",
+      "additions": 54,
+      "deletions": 0,
+      "status": "added"
+     }
+    ]
+   }
+  },
+  {
+   "source": "pallets/flask#6096",
+   "merged": true,
+   "note": "tests touched = verification evidence",
+   "expectPresent": [],
+   "expectAbsent": [
+    "no-verification"
+   ],
+   "pr": {
+    "title": "Fix `.partition(\":\")` usage on potential IPv6 addresses",
+    "body": "Fix two usages of `.partition(\":\")` on potential IPv6 addresses.\r\nReplace them with alternatives.\r\n\r\nFixes https://github.com/pallets/flask/issues/6093\r\n\r\n<!--\r\nEnsure each step in CONTRIBUTING.rst is complete, especially the following:\r\n- Add tests that demonstrate the correct behavior of the change. Tests\r\n  should fail without the change.\r\n- Add or update relevant docs, in the docs folder and in code.\r\n- Add an entry in CHANGES.rst summarizing the change and linking to the issue.\r\n- Add `.. versionchanged::` entries in any relevant code docs.\r\n-->\r\n",
+    "changed_files": 4,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "src/flask/app.py",
+      "additions": 7,
+      "deletions": 4,
+      "status": "modified"
+     },
+     {
+      "filename": "src/flask/testing.py",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "tests/test_basic.py",
+      "additions": 1,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "tests/test_testing.py",
+      "additions": 14,
+      "deletions": 0,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "pallets/flask#6095",
+   "merged": true,
+   "note": "tests-only",
+   "expectPresent": [
+    "tests-only"
+   ],
+   "expectAbsent": [
+    "code-without-tests",
+    "no-verification"
+   ],
+   "pr": {
+    "title": "Replace the use of private `monkeypatch` fixture API",
+    "body": "Replace the use of private `monkeypatch` API with the standard invocations to fix compatibility with pytest 9.1, as well as to make the tests more reliable in the future.\r\n\r\nThe previous code operated on `monkeypatch` fixture internals to trigger clearing environment variables expected by tests at the beginning of tests, and reverting any changes made by the tests.  However, this does not seem strictly valid, and it actually lead to tests making wrong assumptions.  For example, `test_disable_dotenv_from_env` relied on a previous test unsetting `FOO` in the environment, and failed if `FOO` was set while it was run alone.\r\n\r\nThe new logic uses public API only: it cleans up the standard set of environment variables for every test, and additionally cleans up variables specifically used by dotenv tests.  With this approach, it is entirely possible for a test to leave the environment \"dirty\"; however, that's fine since other tests need to clean up the environment anyway to account for user-set environment variables.\r\n\r\nFixes #6071",
+    "changed_files": 2,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "tests/conftest.py",
+      "additions": 13,
+      "deletions": 30,
+      "status": "modified"
+     },
+     {
+      "filename": "tests/test_cli.py",
+      "additions": 4,
+      "deletions": 4,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "cli/cli#15446",
+   "merged": true,
+   "note": "dependabot go.mod/go.sum bump must not nag",
+   "expectPresent": [],
+   "expectAbsent": [
+    "code-without-tests",
+    "deps-changed"
+   ],
+   "pr": {
+    "title": "chore(deps): Bump github.com/charmbracelet/x/ansi from 0.12.1 to 0.12.2",
+    "body": "Bumps [github.com/charmbracelet/x/ansi](https://github.com/charmbracelet/x) from 0.12.1 to 0.12.2.\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a href=\"https://github.com/charmbracelet/x/commit/fa93e2400dd607a5e6820ea87aba0b50b71042fa\"><code>fa93e24</code></a> ansi/v0.12.2</li>\n<li><a href=\"https://github.com/charmbracelet/x/commit/565bf79dd2f212549cbac77f498c808b7ec0a5e4\"><code>565bf79</code></a> chore: update dependencies</li>\n<li><a href=\"https://github.com/charmbracelet/x/commit/573528d801cf99d1c765e0d8fa3c1a7a5fb9b239\"><code>573528d</code></a> chore(powernap): update lsp configs from nvim-lspconfig</li>\n<li><a href=\"https://github.com/charmbracelet/x/commit/67644eea694a92204b26ff42efef411cce93166d\"><code>67644ee</code></a> fix(ansi): use straight alpha for kitty RGBA images (<a href=\"https://redirect.github.com/charmbracelet/x/issues/1078\">#1078</a>)</li>\n<li><a href=\"https://github.com/charmbracelet/x/commit/94bd99dc8525e356d847f9923604e9c360967ddf\"><code>94bd99d</code></a> fix(ansi): read m=0 and C=1 in kitty graphics options (<a href=\"https://redirect.github.com/charmbracelet/x/issues/1077\">#1077</a>)</li>\n<li><a href=\"https://github.com/charmbracelet/x/commit/1b92e15bd016faff874199dfc54394183d335afa\"><code>1b92e15</code></a> fix(ansi): send zero values in xterm key modifier options (<a href=\"https://redirect.github.com/charmbracelet/x/issues/1076\">#1076</a>)</li>\n<li>See full diff in <a href=\"https://github.com/charmbracelet/x/compare/ansi/v0.12.1...ansi/v0.12.2\">c",
+    "changed_files": 2,
+    "user": {
+     "login": "bot[bot]",
+     "type": "Bot"
+    },
+    "files": [
+     {
+      "filename": "go.mod",
+      "additions": 4,
+      "deletions": 4,
+      "status": "modified"
+     },
+     {
+      "filename": "go.sum",
+      "additions": 8,
+      "deletions": 8,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "cli/cli#15288",
+   "merged": true,
+   "note": "clean Go fix with test",
+   "expectPresent": [],
+   "expectAbsent": [
+    "code-without-tests",
+    "no-verification",
+    "no-linked-issue"
+   ],
+   "pr": {
+    "title": "Fix truncated output from `gh pr diff --exclude`",
+    "body": "<!--\nThank you for contributing to GitHub CLI!\n\nIf you are proposing a fix for a security issue, STOP and follow .github/SECURITY.md instead.\n\nKeep the entire pull request self-contained, reviewer-facing, and diegetic: describe the\nchange, rationale, and evidence within the context of the repository and pull request. Do not\nnarrate how the pull request was produced or refer to private conversations, prior agent work,\nor other behind-the-scenes context. Omit those details unless they materially affect review;\nif they do, state the relevant fact and its significance directly.\n-->\n\n<!-- List related issues here. Use `fixes` or `closes` keywords to associate an issue number. -->\nFixes #13022\n\n### Description\n\n<!--\nWhat's the problem? How are we addressing it?\n\nWrite for a reviewer who has not worked in this part of the codebase. Give them the\nbackground they need before the problem makes sense, and avoid jargon.\n-->\n\nThe diff-section splitter consumed separator newlines but restored one only for the first section. When filtering retained later sections, their headers joined the preceding file's final line, corrupting patch output and truncating `--name-only`. Restore separators for intermediate sections while preserving the final section's original trailing bytes.\n\nReadiness assessment: [Bug readiness assessment](https://github.com/cli/cli/issues/13022/artifacts/5).\n\n### How did you test this change?\n\n<!--\nReport only actions you actually performed and results you actually observ",
+    "changed_files": 2,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "pkg/cmd/pr/diff/diff.go",
+      "additions": 5,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "pkg/cmd/pr/diff/diff_test.go",
+      "additions": 87,
+      "deletions": 1,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "vitejs/vite#24383",
+   "merged": true,
+   "note": "refs-only body: empty-description downgraded to info",
+   "expectPresent": [
+    "empty-description",
+    "code-without-tests"
+   ],
+   "expectAbsent": [],
+   "pr": {
+    "title": "fix: add PluginContext.markNotCacheable with a dummy implementation to fix type error",
+    "body": "refs #24341 #24308",
+    "changed_files": 1,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "packages/vite/src/node/server/pluginContainer.ts",
+      "additions": 7,
+      "deletions": 2,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "vitejs/vite#24491",
+   "merged": true,
+   "note": "package.json-only deps PR",
+   "expectPresent": [
+    "deps-changed"
+   ],
+   "expectAbsent": [
+    "code-without-tests"
+   ],
+   "pr": {
+    "title": "feat(deps): support sass v2",
+    "body": "Add sass v2 to peer dep range\n\nhttps://github.com/sass/dart-sass/releases/tag/2.0.0",
+    "changed_files": 8,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "packages/vite/package.json",
+      "additions": 4,
+      "deletions": 4,
+      "status": "modified"
+     },
+     {
+      "filename": "playground/backend-integration/package.json",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "playground/css-sourcemap/package.json",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "playground/css/package.json",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "playground/multiple-entrypoints/package.json",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "playground/resolve-tsconfig-paths/package.json",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "playground/ssr-css/package.json",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "pnpm-lock.yaml",
+      "additions": 98,
+      "deletions": 98,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "vitejs/vite#24593",
+   "merged": true,
+   "note": "docs-only: no verification/issue nagging",
+   "expectPresent": [
+    "docs-only-fix"
+   ],
+   "expectAbsent": [
+    "no-verification",
+    "no-linked-issue"
+   ],
+   "pr": {
+    "title": "docs(guide/migration): fix the options for standard decorators",
+    "body": "Follow-up to #24557.\n\nThe migration guide is missing options for standard decorators in JS files.\n\nIn dev, `oxc.exclude: []` alone doesn't transform JS files, because the default `oxc.include` doesn't match `.js`.\n\nThis PR adds the options that make it work.\n",
+    "changed_files": 1,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "docs/guide/migration.md",
+      "additions": 13,
+      "deletions": 1,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "django/django#22614",
+   "merged": true,
+   "note": "issue ref lives in the title (Refs #33718)",
+   "expectPresent": [
+    "code-without-tests"
+   ],
+   "expectAbsent": [
+    "no-linked-issue"
+   ],
+   "pr": {
+    "title": "Refs #33718 -- Removed MySQL's DatabaseFeatures.can_introspect_json_field.",
+    "body": "Obsolete as of eb3699ea775548a22e0407ad12bf8cbdeaf95ff5.\n\nAI disclosure: Claude identified the unneeded code.",
+    "changed_files": 1,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "django/db/backends/mysql/features.py",
+      "additions": 0,
+      "deletions": 6,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "django/django#22415",
+   "merged": true,
+   "note": "Fixed #36575 in title",
+   "expectPresent": [
+    "docs-only-fix"
+   ],
+   "expectAbsent": [
+    "no-linked-issue"
+   ],
+   "pr": {
+    "title": "Fixed #36575 - Document using a link for LogoutView",
+    "body": "#### Trac ticket number\r\n<!-- Replace XXXXX with the corresponding Trac ticket number. -->\r\n<!-- Or delete the line and write \"N/A - typo\" for typo fixes. -->\r\n\r\n[ticket-36575](https://code.djangoproject.com/ticket/36575)\r\n\r\n#### Branch description\r\n<!-- Provide a concise overview of the issue or rationale behind the proposed changes. Minimum five words. -->\r\nThis PR adds an example to the \"How to log a user out\" session of Django's authentication documentation. It shows how to create a logout link styled as a link while submitting a POST request to the standard logout URL, including CSRF protection. This contribution was made as part of the PyLadiesCon 2026 sprint.\r\n\r\n#### AI Assistance Disclosure (REQUIRED)\r\n<!-- Select exactly ONE of the following: -->\r\n- [ ] **No AI tools were used** in preparing this PR.\r\n- [x] **If AI tools were used**, I have disclosed which ones, and fully reviewed and verified their output.\r\n<!-- If AI tools were used, provide which tools were used here. -->\r\nGitHub Copilot was used to help with grammar and PR description. I reviewed and verified the final changes.\r\n\r\n#### Checklist\r\n- [x] This PR follows the [contribution guidelines](https://docs.djangoproject.com/en/stable/internals/contributing/writing-code/submitting-patches/).\r\n- [x] This PR **does not** disclose a security vulnerability (see [vulnerability reporting](https://docs.djangoproject.com/en/stable/internals/security/)).\r\n- [x] This PR targets the `main` branch. <!-- Backports will be ",
+    "changed_files": 1,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "docs/topics/auth/default.txt",
+      "additions": 9,
+      "deletions": 0,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "nodejs/node#68669",
+   "merged": true,
+   "note": "tests-only refactor",
+   "expectPresent": [
+    "tests-only"
+   ],
+   "expectAbsent": [
+    "no-verification"
+   ],
+   "pr": {
+    "title": "test: prefer `tmpdir.resolve()` over `path.join(tmpdir.path, ...)`",
+    "body": "Refs: https://github.com/nodejs/node/pull/67788",
+    "changed_files": 8,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "test/parallel/test-dotenv-args-after-script.js",
+      "additions": 2,
+      "deletions": 3,
+      "status": "modified"
+     },
+     {
+      "filename": "test/parallel/test-fs-utimes-now-omit.js",
+      "additions": 2,
+      "deletions": 3,
+      "status": "modified"
+     },
+     {
+      "filename": "test/parallel/test-http2-respond-with-fd-reset-inflight-read.js",
+      "additions": 1,
+      "deletions": 2,
+      "status": "modified"
+     },
+     {
+      "filename": "test/parallel/test-module-clear-cache-pkgjson-exports.js",
+      "additions": 2,
+      "deletions": 2,
+      "status": "modified"
+     },
+     {
+      "filename": "test/parallel/test-runner-name-pattern-root.js",
+      "additions": 1,
+      "deletions": 2,
+      "status": "modified"
+     },
+     {
+      "filename": "test/parallel/test-stream-iter-fail-default-reason-writers.js",
+      "additions": 2,
+      "deletions": 3,
+      "status": "modified"
+     },
+     {
+      "filename": "test/parallel/test-tls-sni-context-crl-only-openssl-ca.js",
+      "additions": 1,
+      "deletions": 2,
+      "status": "modified"
+     },
+     {
+      "filename": "test/parallel/test-vfs-real-provider-symlinks.js",
+      "additions": 2,
+      "deletions": 2,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "nodejs/node#65575",
+   "merged": true,
+   "note": "code+test+docs feature PR",
+   "expectPresent": [],
+   "expectAbsent": [
+    "no-verification"
+   ],
+   "pr": {
+    "title": "worker: emit worker exit notifications on BroadcastChannel",
+    "body": "Expose worker termination notifications through BroadcastChannel so consumers can observe when a worker exits and inspect its thread ID and exit code.\r\n\r\nFixes: https://github.com/nodejs/node/issues/59053\r\n\r\n<!--\r\nIf you are submitting a pull request for the first time,\r\ncheck out the guide for first-time contributors for tips and answers to FAQs:\r\nhttps://github.com/nodejs/node/blob/HEAD/doc/contributing/first-contributions.md\r\n\r\nBefore submitting a pull request, please read:\r\n\r\n- the CONTRIBUTING guide at https://github.com/nodejs/node/blob/HEAD/CONTRIBUTING.md\r\n- the commit message formatting guidelines at\r\n  https://github.com/nodejs/node/blob/HEAD/doc/contributing/pull-requests.md#commit-message-guidelines\r\n\r\nFor code changes:\r\n1. Include tests for any bug fixes or new features.\r\n2. Update documentation if relevant.\r\n3. Ensure that `make -j4 test` (UNIX), or `vcbuild test` (Windows) passes.\r\n\r\nIf you believe this PR should be highlighted in the Node.js CHANGELOG\r\nplease add the `notable-change` label.\r\n\r\nDeveloper's Certificate of Origin 1.1\r\n\r\nBy making a contribution to this project, I certify that:\r\n\r\n(a) The contribution was created in whole or in part by me and I\r\n    have the right to submit it under the open source license\r\n    indicated in the file; or\r\n\r\n(b) The contribution is based upon previous work that, to the best\r\n    of my knowledge, is covered under an appropriate open source\r\n    license and I have the right under that license to submit that\r\n    work ",
+    "changed_files": 6,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "doc/api/worker_threads.md",
+      "additions": 23,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "lib/internal/worker/io.js",
+      "additions": 6,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "src/env_properties.h",
+      "additions": 2,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "src/node_messaging.cc",
+      "additions": 92,
+      "deletions": 9,
+      "status": "modified"
+     },
+     {
+      "filename": "src/node_messaging.h",
+      "additions": 27,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "test/parallel/test-worker-broadcastchannel.js",
+      "additions": 29,
+      "deletions": 0,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "pallets/flask#6153",
+   "merged": false,
+   "note": "maintainer-labelled [rejected AI] yet well-formed: signals are triage, not AI detection",
+   "expectPresent": [],
+   "expectAbsent": [
+    "huge-diff",
+    "large-diff",
+    "code-without-tests",
+    "empty-description"
+   ],
+   "pr": {
+    "title": "[rejected AI] only treat callable attributes as HTTP method handlers",
+    "body": "Repo: pallets/flask · base: 2a8a38b051fc248865730bf3511bf2e2ea325e81 (\"support query in methodview\") · branch: charles-fix-flask\n\n## Title\n\nMethodView: register only callable attributes as HTTP methods\n\n## Body\n\n`MethodView.__init_subclass__` builds `cls.methods` with `hasattr(cls, key)` for every\nname in `http_method_funcs`, and `dispatch_request` then does `getattr(self, request.method.lower())`\nfollowed by `assert meth is not None`. 2a8a38b added `\"query\"` to that set, so any existing\n`MethodView` subclass that carries a non-callable `query` attribute (for example a\n`query = Model.query` shortcut, or `query = None` as a placeholder) now advertises `QUERY` in\n`Allow` and answers a `QUERY` request with a 500 (`AssertionError: Unimplemented method 'QUERY'`)\nwhere it returned 405 before. The mechanism predates this change and applies equally to\n`get`/`post`/..., but `query` is a far more common data attribute name than the other verbs.\n\nThis change switches the detection to `callable(getattr(cls, key, None))`, so data attributes\nnever register a method; a `def query(self)` still maps to `QUERY` as intended. Reproduction:\n`class Item(MethodView): query = None; def get(self): ...` → before: `Item.methods == {\"GET\", \"QUERY\"}`,\n`QUERY /` → 500; after: `{\"GET\"}`, `QUERY /` → 405. A test pins this, and CHANGES.rst gains a line\nfor the new `MethodView`/`query` mapping and for the callable check.\n\nNot covered: a real helper *method* named `query` with a different signature is still re",
+    "changed_files": 3,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "CHANGES.rst",
+      "additions": 5,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "src/flask/views.py",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "tests/test_views.py",
+      "additions": 20,
+      "deletions": 0,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "pallets/flask#6162",
+   "merged": false,
+   "note": "[rejected AI] tests-only PR",
+   "expectPresent": [
+    "tests-only"
+   ],
+   "expectAbsent": [],
+   "pr": {
+    "title": "[rejected AI] add unit test suite for jsonify response header invariance",
+    "body": "### Summary\nAdds isolated unit tests for `flask.jsonify`:\n- Asserts `application/json` mimetype and `Content-Type` header consistency\n- Validates empty dictionary JSON payload serialization\n",
+    "changed_files": 1,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "tests/test_json_response_headers_suite.py",
+      "additions": 29,
+      "deletions": 0,
+      "status": "added"
+     }
+    ]
+   }
+  },
+  {
+   "source": "django/django#22593",
+   "merged": false,
+   "note": "Fixed #37622 in title (closed unmerged)",
+   "expectPresent": [],
+   "expectAbsent": [
+    "no-linked-issue"
+   ],
+   "pr": {
+    "title": "Fixed #37622 -- Normalized backslashes in smart_urlquote().",
+    "body": "#### Trac ticket number\nticket-37622\n\n#### Branch description\nNormalize literal backslashes in special-scheme URL authority and path before parsing, leaving query and fragment handling unchanged.\n\n#### AI Assistance Disclosure (REQUIRED)\n- [ ] No AI tools were used in preparing this PR.\n- [ ] AI tools were used, disclosed, and their output fully reviewed and verified.\nAI tool: ChatGPT. The output has been fully reviewed and verified.\n\n#### Testing\n- `utils_tests.test_html`: 24 tests passed (Python 3.12.10, Windows).\n",
+    "changed_files": 2,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "django/utils/html.py",
+      "additions": 9,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "tests/utils_tests/test_html.py",
+      "additions": 5,
+      "deletions": 0,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "vitejs/vite#24485",
+   "merged": false,
+   "note": ".d.ts type declarations do not demand tests",
+   "expectPresent": [
+    "deps-changed"
+   ],
+   "expectAbsent": [
+    "code-without-tests"
+   ],
+   "pr": {
+    "title": "feat(types): expose client types without CSS module declarations",
+    "body": "## Summary\n- Add `vite/client-bare` with the existing client type shims except CSS module declarations.\n- Keep `vite/client` behavior by referencing the bare types and retaining the CSS module declarations.\n- Document the alternative reference for projects using CSS module content mappers.\n\nCloses #24477\n\n## Verification\n- Checked that the split retains the existing non-module declarations and that the published package includes the new type entry.\n- `git diff --check` passed.\n- Full repository tests were not run because dependencies are not installed in this checkout.",
+    "changed_files": 4,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "docs/guide/features.md",
+      "additions": 8,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/vite/client-bare.d.ts",
+      "additions": 249,
+      "deletions": 0,
+      "status": "added"
+     },
+     {
+      "filename": "packages/vite/client.d.ts",
+      "additions": 1,
+      "deletions": 249,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/vite/package.json",
+      "additions": 4,
+      "deletions": 0,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "expressjs/express#7682",
+   "merged": false,
+   "note": "12-char body, no issue ref: still flagged",
+   "expectPresent": [
+    "empty-description"
+   ],
+   "expectAbsent": [],
+   "pr": {
+    "title": "fix(req): check own properties in req.get()",
+    "body": "Fixes #7658.",
+    "changed_files": 2,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "lib/request.js",
+      "additions": 3,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "test/req.get.js",
+      "additions": 29,
+      "deletions": 0,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "cli/cli#15492",
+   "merged": false,
+   "note": "issue ref in title (#13233)",
+   "expectPresent": [
+    "code-without-tests"
+   ],
+   "expectAbsent": [
+    "no-linked-issue"
+   ],
+   "pr": {
+    "title": "fix(repo edit): return error when changing visibility of a fork (#13233)",
+    "body": "Fixes #13233\n\n### Summary\nReturns an explicit error (`cannot change the visibility of a forked repository`) when `Visibility` is selected in interactive `gh repo edit` on a forked repository, instead of silently reporting success when no change is made.\n\n### Changes\n- `pkg/cmd/repo/edit/edit.go`: Added an `if r.IsFork` guard in `case optionVisibility`.",
+    "changed_files": 1,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "files": [
+     {
+      "filename": "pkg/cmd/repo/edit/edit.go",
+      "additions": 4,
+      "deletions": 0,
+      "status": "modified"
+     }
+    ]
+   }
+  }
+ ]
+}

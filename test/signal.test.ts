@@ -323,3 +323,167 @@ test("matchGlob semantics", () => {
   assert.ok(matchGlob("docs/", "docs/guide.md"));
   assert.ok(!matchGlob("dist/**", "src/dist.js"));
 });
+
+// --- v1.0.0: real-corpus regressions ---------------------------------------
+// Fixture: real PR metadata from express/flask/cli/vite/django/node
+// (29 merged + 18 closed-unmerged evaluated 2026-12-31; see fixture _about).
+
+import { readFileSync } from "node:fs";
+
+test("real PR corpus: expected signals present/absent", () => {
+  const fixture = JSON.parse(
+    readFileSync(new URL("../../test/fixtures/real-prs.json", import.meta.url), "utf8"),
+  ) as {
+    cases: {
+      source: string;
+      note: string;
+      expectPresent: string[];
+      expectAbsent: string[];
+      pr: Parameters<typeof analyzePr>[0];
+    }[];
+  };
+  assert.ok(fixture.cases.length >= 15);
+  for (const c of fixture.cases) {
+    const got = analyzePr(c.pr).signals.map((s) => s.id);
+    for (const id of c.expectPresent)
+      assert.ok(got.includes(id as never), `${c.source}: expected ${id}, got [${got}] (${c.note})`);
+    for (const id of c.expectAbsent)
+      assert.ok(!got.includes(id as never), `${c.source}: unexpected ${id}, got [${got}] (${c.note})`);
+  }
+});
+
+test("categorize: real-world layouts across ecosystems", () => {
+  const table: [string, string][] = [
+    ["src/test_signal_parser.py", "test"],
+    ["tests/conftest.py", "test"],
+    ["java/src/test/java/com/acme/SignalEngineTest.java", "test"],
+    ["spec/models/signal_spec.rb", "test"],
+    ["internal/engine/testdata/golden.json", "test"],
+    ["e2e/flow.spec.ts", "test"],
+    ["README", "docs"],
+    ["CHANGELOG", "docs"],
+    ["docs/architecture.adoc", "docs"],
+    ["LICENSE", "legal"],
+    ["LICENSE-MIT", "legal"],
+    ["go.mod", "deps"],
+    ["Gemfile", "deps"],
+    ["requirements-dev.txt", "deps"],
+    ["package.json", "deps"],
+    ["Makefile", "infra"],
+    ["Dockerfile", "infra"],
+    ["CMakeLists.txt", "infra"],
+    [".gitignore", "infra"],
+    ["packages/vite/client.d.ts", "types"],
+    ["src/stubs.pyi", "types"],
+    ["vite.config.ts", "config"],
+    // Tricky non-matches must stay code:
+    ["src/testutils.py", "code"],
+    ["src/contest.py", "code"],
+    ["web/latest.js", "code"],
+    ["src/license_check.go", "code"],
+    ["src/readme_parser.py", "code"],
+  ];
+  for (const [file, want] of table) assert.equal(categorize(file), want, file);
+});
+
+test("deps-changed: human manifest change is info, bot bump is silent", () => {
+  const human = analyzePr({
+    title: "feat: add a new HTTP client library",
+    body: goodBody,
+    files: [{ filename: "package.json", additions: 1, deletions: 0 }],
+  });
+  const s = human.signals.find((x) => x.id === "deps-changed");
+  assert.ok(s && s.severity === "info");
+  assert.ok(!human.signals.some((x) => x.id === "code-without-tests"));
+  const bot = analyzePr({
+    title: "chore(deps): bump lodash from 4.17.20 to 4.17.21",
+    body: "",
+    user: { login: "dependabot[bot]", type: "Bot" },
+    files: [
+      { filename: "go.mod", additions: 1, deletions: 1 },
+      { filename: "go.sum", additions: 2, deletions: 2 },
+    ],
+  });
+  assert.deepEqual(bot.signals, []);
+});
+
+test("no-verification: tests touched or real screenshot counts, bare claim does not", () => {
+  const base = {
+    title: "fix: correct the retry backoff calculation",
+    files: [{ filename: "src/retry.ts", additions: 5, deletions: 2 }],
+  };
+  assert.ok(ids({ ...base, body: "This changes the backoff. Fixes #9." }).includes("no-verification"));
+  assert.ok(
+    !ids({ ...base, body: "Screenshot attached. Fixes #9. ![before](https://example.com/a.png)" })
+      .includes("no-verification"),
+  );
+  assert.ok(
+    ids({ ...base, body: "Screenshot available on request, trust me. Fixes #9." })
+      .includes("no-verification"),
+  );
+  const withTests = {
+    ...base,
+    body: "This changes the backoff. Fixes #9.",
+    files: [...base.files, { filename: "src/retry.test.ts", additions: 9, deletions: 0 }],
+  };
+  assert.ok(!ids(withTests).includes("no-verification"));
+});
+
+test("no-linked-issue: title refs and trailers count", () => {
+  const base = {
+    body: "A sufficiently long description of the change being made here.",
+    files: [{ filename: "src/a.ts", additions: 3, deletions: 1 }, { filename: "src/a.test.ts", additions: 3, deletions: 0 }],
+  };
+  assert.ok(ids({ ...base, title: "fix: correct the retry backoff" }).includes("no-linked-issue"));
+  assert.ok(!ids({ ...base, title: "Refs #33718 -- remove obsolete flag" }).includes("no-linked-issue"));
+  assert.ok(!ids({ ...base, title: "fix: correct backoff (org/repo#42)" }).includes("no-linked-issue"));
+});
+
+test("empty-description: refs-only body with specific title is info, not warn", () => {
+  const a = analyzePr({
+    title: "fix: add dummy implementation to fix type error",
+    body: "refs #24341 #24308",
+    files: [{ filename: "src/a.ts", additions: 7, deletions: 2 }],
+  });
+  assert.equal(a.signals.find((s) => s.id === "empty-description")?.severity, "info");
+  assert.equal(a.attention, "medium"); // not high from two correlated warns
+  const b = analyzePr({
+    title: "fix: add dummy implementation to fix type error",
+    body: "please merge",
+    files: [{ filename: "src/a.ts", additions: 7, deletions: 2 }],
+  });
+  assert.equal(b.signals.find((s) => s.id === "empty-description")?.severity, "warn");
+});
+
+test("vague-title: CJK titles are judged by meaning, not latin length", () => {
+  const base = { body: goodBody, files: [{ filename: "README.md", additions: 1, deletions: 1 }] };
+  assert.ok(!ids({ ...base, title: "修复空指针" }).includes("vague-title"));
+  assert.ok(!ids({ ...base, title: "fix: 修复 webhook 重试时的空指针" }).includes("vague-title"));
+  assert.ok(ids({ ...base, title: "修复" }).includes("vague-title"));
+  assert.ok(ids({ ...base, title: "bugfix" }).includes("vague-title"));
+});
+
+test("boundaries: malformed library input, markdown injection, unclosed comment", () => {
+  // @ts-expect-error deliberately malformed
+  const a = analyzePr({ title: 42, body: {}, files: [null, { filename: 7 }, { filename: "src/a.ts", additions: -5, deletions: Number.NaN }] });
+  assert.equal(a.stats.files, 1);
+  assert.equal(a.stats.additions, 0);
+  const evil = {
+    title: "update\n## Injected heading `code`",
+    body: "",
+    files: [{ filename: "src/a.ts", additions: 1, deletions: 0 }],
+  };
+  const card = renderCard(evil, analyzePr(evil));
+  assert.ok(!card.includes("\n## Injected"));
+  assert.equal(stripTemplate("Real text here.\n<!-- unclosed template"), "Real text here.");
+});
+
+test("minified-only change counts as code, not generated", () => {
+  const a = analyzePr({
+    title: "chore: rebuild the bundled script output",
+    body: goodBody,
+    files: [{ filename: "static/app.min.js", additions: 1, deletions: 1 }],
+  });
+  assert.equal(a.stats.generatedFiles, 0);
+  assert.ok(a.signals.some((s) => s.id === "code-without-tests"));
+});

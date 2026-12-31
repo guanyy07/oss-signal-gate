@@ -6,6 +6,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-31
+
+First stable release. The signal set, config schema, CLI flags, and exit
+codes are now covered by semantic versioning.
+
+Validated against 47 real PRs (29 merged + 18 closed-unmerged) from
+express, Flask, GitHub CLI, Vite, Django, and Node.js; the fixes below
+come from false positives found in that corpus. A curated anonymized
+subset ships as `test/fixtures/real-prs.json` regression fixture.
+
+### Added
+
+- `deps-changed` (info): a human changed a dependency manifest
+  (`package.json`, `go.mod`, `Gemfile`, `requirements*.txt`, …) — new
+  dependencies are a supply-chain surface. Bot bumps are exempt.
+- File categories `deps`, `infra` (Makefile/Dockerfile/CMake/…), `types`
+  (`*.d.ts`, `*.pyi`), and `legal` (LICENSE/NOTICE) alongside
+  test/docs/config/code, so manifest/infra/type-only PRs no longer count
+  as untested code. Broader test detection: `test_*.py`, `conftest.py`,
+  `*_spec.*`, `*Test.java`, `e2e/`, `testdata/`, `__mocks__/`.
+
+### Fixed
+
+- `no-verification` no longer fires when test files were touched or the
+  PR is docs-only/CI-only (11/29 → 4/29 on merged real PRs). A bare
+  "screenshot" claim doesn't count; actual image markup does.
+- `no-linked-issue` now searches the title too (Django `Refs #33718 -- …`),
+  plus `refs`/`backport-of` trailers and external tracker links
+  (7/29 → 3/29). Skipped for docs-only/CI-only PRs.
+- `empty-description` downgrades to info when the title is specific and
+  an issue is linked (refs-only body), instead of stacking two warns
+  into "high" attention for a 9-line fix.
+- Dependabot `go.mod`/`go.sum` bumps no longer trigger
+  `code-without-tests`; `*.lock`/`*.pb.go`/`*_generated.*` count as
+  generated, while `*.min.js` deliberately counts as code.
+- `vague-title` judges CJK titles by character meaning, not Latin length.
+- Robustness: malformed library input no longer crashes; titles and
+  filenames are sanitized before Markdown rendering (no heading
+  injection); unclosed HTML template comments are stripped.
+
 ## [0.1.0] - 2026-12-31
 
 First publishable MVP.
