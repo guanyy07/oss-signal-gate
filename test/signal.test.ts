@@ -376,6 +376,14 @@ test("categorize: real-world layouts across ecosystems", () => {
     ["packages/vite/client.d.ts", "types"],
     ["src/stubs.pyi", "types"],
     ["vite.config.ts", "config"],
+    // Prose about tests is docs, not a test; fixture prose is test data:
+    ["docs/parser.test.md", "docs"],
+    ["test/README.md", "docs"],
+    ["e2e/README.md", "docs"],
+    ["tests/fixtures/expected.md", "test"],
+    ["internal/engine/testdata/golden.md", "test"],
+    ["test/expected.txt", "test"],
+    ["LICENSE.md", "legal"],
     // Tricky non-matches must stay code:
     ["src/testutils.py", "code"],
     ["src/contest.py", "code"],
@@ -384,6 +392,34 @@ test("categorize: real-world layouts across ecosystems", () => {
     ["src/readme_parser.py", "code"],
   ];
   for (const [file, want] of table) assert.equal(categorize(file), want, file);
+});
+
+test("code + test-shaped docs still warns code-without-tests; fixture prose counts as test data", () => {
+  const base = {
+    title: "feat: add a streaming parser mode",
+    body: "Adds the streaming mode. Fixes #12.",
+  };
+  const docsOnly = analyzePr({
+    ...base,
+    files: [
+      { filename: "src/parser.ts", additions: 40, deletions: 0 },
+      { filename: "docs/parser.test.md", additions: 10, deletions: 0 },
+      { filename: "test/README.md", additions: 3, deletions: 0 },
+    ],
+  });
+  assert.ok(docsOnly.signals.some((s) => s.id === "code-without-tests"));
+  assert.equal(docsOnly.stats.categories.docs, 2);
+  assert.equal(docsOnly.stats.categories.test, undefined);
+  // Golden-output prose under fixtures/ is test data, so it satisfies
+  // the tests-touched check like any other fixture change.
+  const fixture = analyzePr({
+    ...base,
+    files: [
+      { filename: "src/parser.ts", additions: 40, deletions: 0 },
+      { filename: "tests/fixtures/expected.md", additions: 10, deletions: 0 },
+    ],
+  });
+  assert.ok(!fixture.signals.some((s) => s.id === "code-without-tests"));
 });
 
 test("deps-changed: human manifest change is info, bot bump is silent", () => {

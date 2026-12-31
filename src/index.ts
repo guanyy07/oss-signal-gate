@@ -414,9 +414,22 @@ const EXECUTABLE_EXT = /\.(exe|dll|so|dylib|bin|jar|war|class|wasm|zip|tar|gz|tg
 export type FileCategory =
   | "test" | "docs" | "legal" | "deps" | "infra" | "types" | "config" | "code";
 
+// Prose documentation is docs even when its path looks test-shaped:
+// "docs/parser.test.md" and "test/README.md" describe tests, they do
+// not run as tests — counting them as tests suppressed the
+// code-without-tests warning (and the verification check) for code
+// changes accompanied only by documentation. The exception is prose
+// under a fixture/testdata directory, which is expected-output test
+// data (e.g. a golden Markdown rendering), not documentation. Plain
+// .txt is deliberately absent: "test/expected.txt" is a golden file.
+const PROSE_DOC_FILE =
+  /\.(md|mdx|rst|adoc|pod)$|(^|\/)(README|CHANGELOG|CHANGES|CONTRIBUTING|AUTHORS)(\.[a-z]+)?$/i;
+const FIXTURE_DIR = /(^|\/)(fixtures?|testdata|__mocks__)\//i;
+
 export function categorize(filename: string): FileCategory {
-  if (TEST_FILE.test(filename)) return "test";
   if (LEGAL_FILE.test(filename)) return "legal";
+  if (PROSE_DOC_FILE.test(filename) && !FIXTURE_DIR.test(filename)) return "docs";
+  if (TEST_FILE.test(filename)) return "test";
   if (DEPS_FILE.test(filename)) return "deps";
   if (INFRA_FILE.test(filename)) return "infra";
   if (TYPES_FILE.test(filename)) return "types";

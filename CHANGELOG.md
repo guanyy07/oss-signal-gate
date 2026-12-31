@@ -31,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Prose documentation with a test-shaped path (`docs/parser.test.md`,
+  `test/README.md`) is categorized as docs, not tests: it no longer
+  suppresses `code-without-tests` (or the verification check) for a code
+  change accompanied only by documentation. Prose under
+  `fixtures/`/`testdata/`/`__mocks__/` remains test data, and golden
+  `.txt` files under test paths remain tests.
 - Pure-rename PRs (zero line changes) no longer read as a huge untested
   diff; they are excluded from counted stats (`stats.renamedFiles`), while
   renames with edits still count and renaming into `.github/workflows/`
