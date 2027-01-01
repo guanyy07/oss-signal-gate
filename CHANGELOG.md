@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `tests-removed` signal (warn/info): test files deleted or gutted
+  (surviving in name only: net loss per file at/above the threshold,
+  additions at most a quarter of deletions) with a net test-line loss
+  at/above `thresholds.testsRemoved.minLines` (default 50; YAML
+  `tests_removed.min_lines`) after offsetting added test lines — so
+  moving tests, migrating frameworks, and replacing obsolete tests
+  stay quiet, and fixture/testdata churn is excluded. Warn when
+  surviving code changed in the same PR (deleting the tests that cover
+  a change is how a failing check gets made to look green, and it
+  previously read as "tests touched", i.e. as evidence for the PR: a
+  code change plus a deleted 120-line test file produced low
+  attention and no signals); info when no live code changed (feature
+  removal taking its tests with it) and for first-time contributors.
+  The warn form subsumes `code-without-tests` instead of
+  double-warning, and deleted test files no longer satisfy
+  `code-without-tests`, count as verification for `no-verification`,
+  or make a test-deletion PR read as `tests-only`. Turn it off via
+  `disableSignals` as usual.
 - GitHub Actions annotations (`--format github`, library
   `renderGithubAnnotations` / `renderBatchGithubAnnotations`, Action
   `output: annotations`): alert signals become `::error`, warn

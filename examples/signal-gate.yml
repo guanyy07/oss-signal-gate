@@ -7,6 +7,7 @@ thresholds:
   huge: { files: 50, lines: 2000 }
   generated_heavy: { min_lines: 500, min_share: 0.8 }
   heavy_deletions: { min_deletions: 200, ratio: 4 }
+  tests_removed: { min_lines: 50 }
 ignore_paths:
   - "dist/**"
   - "build/**"

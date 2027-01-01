@@ -95,6 +95,7 @@ export const SIGNAL_IDS = [
   "docs-only-fix",
   "vague-title",
   "tests-only",
+  "tests-removed",
   "ci-workflow-changed",
   "binary-files",
   "generated-heavy",
@@ -187,6 +188,11 @@ export interface SignalGateConfig {
     generatedHeavy: { minLines: number; minShare: number };
     /** heavy-deletions fires at/above both: counted deletions and deletions/additions ratio. */
     heavyDeletions: { minDeletions: number; ratio: number };
+    /**
+     * tests-removed fires when the net test-line loss (removed/gutted
+     * test deletions minus surviving test additions) reaches minLines.
+     */
+    testsRemoved: { minLines: number };
   };
   /** Globs excluded from counted stats and every file-based signal. */
   ignorePaths: string[];
@@ -228,6 +234,7 @@ export const DEFAULT_CONFIG: SignalGateConfig = {
     huge: { files: 50, lines: 2000 },
     generatedHeavy: { minLines: 500, minShare: 0.8 },
     heavyDeletions: { minDeletions: 200, ratio: 4 },
+    testsRemoved: { minLines: 50 },
   },
   ignorePaths: [],
   pathThresholds: [],
@@ -545,9 +552,9 @@ export function resolveConfig(input?: unknown): SignalGateConfig {
   if (input.thresholds !== undefined) {
     if (!isRecord(input.thresholds)) throw new ConfigError('"thresholds" must be an object.');
     for (const key of Object.keys(input.thresholds))
-      if (!["large", "huge", "generatedHeavy", "heavyDeletions"].includes(key))
+      if (!["large", "huge", "generatedHeavy", "heavyDeletions", "testsRemoved"].includes(key))
         throw new ConfigError(
-          `Unknown thresholds key "${key}". Use "large", "huge", "generatedHeavy" and/or "heavyDeletions".`,
+          `Unknown thresholds key "${key}". Use "large", "huge", "generatedHeavy", "heavyDeletions" and/or "testsRemoved".`,
         );
     const size = mergeLargeHuge(cfg.thresholds, input.thresholds, "thresholds");
     cfg.thresholds.large = size.large;
@@ -572,6 +579,16 @@ export function resolveConfig(input?: unknown): SignalGateConfig {
     }
     cfg.thresholds.heavyDeletions = mergeHeavyDeletions(
       cfg.thresholds.heavyDeletions, input.thresholds.heavyDeletions, "thresholds.heavyDeletions");
+
+    const tr = input.thresholds.testsRemoved;
+    if (tr !== undefined) {
+      if (!isRecord(tr)) throw new ConfigError('"thresholds.testsRemoved" must be an object.');
+      for (const key of Object.keys(tr))
+        if (key !== "minLines")
+          throw new ConfigError(`Unknown thresholds.testsRemoved key "${key}". Use "minLines".`);
+      if (tr.minLines !== undefined)
+        cfg.thresholds.testsRemoved.minLines = positiveInt(tr.minLines, "thresholds.testsRemoved.minLines");
+    }
   }
 
   if (input.ignorePaths !== undefined) cfg.ignorePaths = stringArray(input.ignorePaths, "ignorePaths");
@@ -627,6 +644,7 @@ const YAML_KEY_ALIASES: Record<string, string> = {
   newcomer_friendly: "newcomerFriendly",
   generated_heavy: "generatedHeavy",
   heavy_deletions: "heavyDeletions",
+  tests_removed: "testsRemoved",
   min_lines: "minLines",
   min_share: "minShare",
   min_deletions: "minDeletions",
@@ -1672,13 +1690,90 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
     }
   }
 
-  const testCount = categories.test ?? 0;
+  // A deleted test file is not a touched test: it must not satisfy
+  // code-without-tests or count as verification. Only surviving test
+  // files do. (categories.test still counts every counted test file;
+  // stats stay descriptive.)
+  const testFiles = counted.filter((f) => categoryOf.get(f) === "test");
+  const survivingTestCount = testFiles.filter((f) => f.status !== "removed").length;
+
+  // Tests removed/gutted. Deleting or emptying the tests that cover a
+  // change is how a failing change gets made to look green — by a
+  // hurried human or an agent optimising for a passing check — and it
+  // used to read as "tests touched", i.e. as evidence FOR the PR.
+  // Judged on net test lines so legitimate shapes stay quiet: moving
+  // tests (delete + re-add), migrating frameworks, and replacing
+  // obsolete tests offset their own deletions with additions, and
+  // only a net loss at/above the threshold fires. Fixture/testdata/
+  // mock data is excluded: golden-data churn is routine when behaviour
+  // changes, and snapshots are already generated-excluded. A "gutted"
+  // file survives in name only (net loss >= threshold, additions at
+  // most a quarter of deletions); a removed file counts at any size,
+  // so deleting many small test files aggregates. Warn when surviving
+  // code changed alongside (the make-CI-green shape); info when no
+  // live code changed (feature removal deletes its tests too).
+  const trMinLines = cfg.thresholds.testsRemoved.minLines;
+  const realTestFiles = testFiles.filter((f) => !FIXTURE_DIR.test(f.filename));
+  const removedTests = realTestFiles.filter((f) => f.status === "removed");
+  const guttedTests = realTestFiles.filter((f) =>
+    f.status !== "removed" && f.status !== "added" &&
+    num(f.deletions) - num(f.additions) >= trMinLines &&
+    num(f.additions) * 4 <= num(f.deletions));
+  const testLossLines =
+    [...removedTests, ...guttedTests].reduce((s, f) => s + num(f.deletions), 0);
+  const testGainLines = realTestFiles
+    .filter((f) => f.status !== "removed")
+    .reduce((s, f) => s + num(f.additions), 0);
+  const netTestLoss = testLossLines - testGainLines;
+  const liveCodeFiles = buckets.reduce((s, b) => s + b.liveCode, 0);
+  const testsRemovedFires =
+    (removedTests.length > 0 || guttedTests.length > 0) && netTestLoss >= trMinLines;
+  const testsRemovedSeverity: SignalSeverity =
+    liveCodeFiles > 0 && !newcomer ? "warn" : "info";
+  if (testsRemovedFires) {
+    const parts: string[] = [];
+    if (removedTests.length > 0)
+      parts.push(
+        `${removedTests.length} test file(s) deleted ` +
+        `(-${removedTests.reduce((s, f) => s + num(f.deletions), 0)} lines): ` +
+        listFiles(removedTests));
+    if (guttedTests.length > 0)
+      parts.push(
+        `${guttedTests.length} test file(s) gutted ` +
+        `(+${guttedTests.reduce((s, f) => s + num(f.additions), 0)}/` +
+        `-${guttedTests.reduce((s, f) => s + num(f.deletions), 0)} lines): ` +
+        listFiles(guttedTests));
+    push({
+      id: "tests-removed",
+      severity: testsRemovedSeverity,
+      title: "Tests deleted or gutted",
+      detail: `${parts.join("; ")}. Net test change is -${netTestLoss} lines after ` +
+        `offsetting ${testGainLines} added test line(s) (threshold: net loss ` +
+        `>=${trMinLines}; fixture/testdata churn excluded). ` +
+        (liveCodeFiles > 0
+          ? "Surviving code changed in the same PR — confirming coverage was not " +
+            "dropped to make a failing check pass, and that whatever these tests " +
+            "covered is either gone or covered elsewhere."
+          : "No surviving code changed, so this is often a feature removal taking " +
+            "its tests with it — confirming nothing still needs this coverage.") +
+        (newcomer && liveCodeFiles > 0
+          ? " First-time contributor: pointing at how to update tests beats a warning here."
+          : ""),
+    });
+  }
+  // The warn form subsumes code-without-tests (same fact, stated more
+  // precisely); do not double-warn. If tests-removed is disabled, the
+  // plainer signal still fires.
+  const testsRemovedSubsumes =
+    testsRemovedFires && testsRemovedSeverity === "warn" && !disabled.has("tests-removed");
+
   // Which buckets' surviving code requires tests is per-path; where the
-  // tests live is not: any counted test file in the PR satisfies every
-  // bucket (monorepo tests often sit outside the package they cover,
-  // and demanding same-bucket tests would false-positive on that).
+  // tests live is not: any surviving counted test file in the PR
+  // satisfies every bucket (monorepo tests often sit outside the
+  // package they cover, and demanding same-bucket tests would
+  // false-positive on that).
   const requiringTests = buckets.filter((b) => b.requireTests && b.liveCode > 0);
-  if (requiringTests.length > 0 && testCount === 0)
+  if (requiringTests.length > 0 && survivingTestCount === 0 && !testsRemovedSubsumes)
     push({
       id: "code-without-tests",
       severity: newcomer ? "info" : "warn",
@@ -1691,7 +1786,10 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
         (newcomer ? " First-time contributor: pointing at the test setup beats a warning here." : ""),
     });
 
-  if (counted.length > 0 && testCount === counted.length)
+  // All-tests PRs are a quick review — unless the tests are being
+  // deleted, which tests-removed already states (not "quick review").
+  if (counted.length > 0 && testFiles.length === counted.length &&
+      !(testsRemovedFires && !disabled.has("tests-removed")))
     push({
       id: "tests-only",
       severity: "info",
@@ -1813,10 +1911,11 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
         detail: `Description is ${body.length} character(s)${cjkChars ? ` (${effectiveBodyLength} effective; CJK characters count double)` : ""} after stripping template boilerplate (minimum ${cfg.minBodyLength})${linked ? ", but the title/body links an issue and the title is specific" : newcomer ? "; first-time contributor — a friendly pointer to the PR template beats a warning" : docsOnly ? "; docs-only change — the diff and title carry the context" : "; reviewers cannot tell what or why"}.`,
       });
     } else if (!docsOnly && !ciOnly) {
-      // Verification: touching tests is itself evidence (CI runs them);
-      // a bare "screenshot" claim is not — require actual image markup.
+      // Verification: surviving touched tests are evidence (CI runs
+      // them); deleted tests are not. A bare "screenshot" claim is not
+      // evidence either — require actual image markup.
       const verified =
-        testCount > 0 ||
+        survivingTestCount > 0 ||
         // Word boundaries: "latest", "contest" and "unchecked" are not
         // verification notes.
         /\b(tests?|tested|testing|verif\w*|repro\w*|checked|passing|passes)\b|验证|测试/i.test(body) ||

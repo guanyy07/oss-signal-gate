@@ -17,7 +17,7 @@ deterministic, explainable signals from the PR's title, description, and file
 list, and renders a maintainer-attention card into the job summary:
 
 - 🚨 Very large diff (generated/lock/snapshot files excluded first)
-- ⚠️ Code changed but no tests touched
+- ⚠️ Code changed but no tests touched — or the tests covering it were deleted/gutted to make the check pass
 - ⚠️ Empty or near-empty PR description (untouched templates count as empty)
 - ⚠️ CI/workflow files changed
 - 🚨 Forbidden paths touched, ⚠️ sensitive paths, ℹ️ CODEOWNERS owner review needed (opt-in repo constraints)
@@ -230,7 +230,8 @@ Semantics, exactly:
 | `files-truncated` | ⚠️ warn | PR's `changed_files` exceeds the listed files (GitHub caps the files API at 3,000), so size signals are a lower bound. |
 | `binary-files` | ℹ️ info / ⚠️ warn | Binary-extension files changed. Info for media/docs assets and executables under test/fixture paths; warn for shipped executables/archives (`.exe`, `.dll`, `.so`, `.zip`, `.wasm`, …). |
 | `vague-title` | ℹ️ info | Title is only generic words ("update stuff") or shorter than `minTitleLength` (default 10) after stripping a conventional-commit prefix. `Fix #123` and version bumps are exempt. |
-| `tests-only` | ℹ️ info | Every counted file is a test/fixture. Usually a quick review. |
+| `tests-only` | ℹ️ info | Every counted file is a test/fixture. Usually a quick review (not fired when the tests are being deleted — see `tests-removed`). |
+| `tests-removed` | ⚠️ warn / ℹ️ info | Test files deleted or gutted (surviving in name only) with a net test-line loss ≥ `thresholds.testsRemoved.minLines` (default 50) after offsetting added test lines, so moving/replacing tests stays quiet; fixture/testdata churn excluded. Warn when surviving code changed in the same PR (the make-CI-green-by-deleting-tests shape; subsumes `code-without-tests` instead of double-warning); info when no live code changed (feature removal taking its tests) and for first-time contributors. Deleted tests never satisfy `code-without-tests` or count as verification. |
 | `generated-heavy` | ℹ️ info | ≥80% of changed lines (and ≥500 lines) are generated/lock/snapshot churn, excluded from size signals. |
 | `heavy-deletions` | ℹ️ info | ≥200 counted deletions and deletions ≥ 4× additions. Often healthy dead-code removal — confirming intent. |
 | `no-verification` | ℹ️ info | Description never mentions testing/verification/repro (incl. 测试/验证） **and** no test file was touched. A bare "screenshot" claim doesn't count — actual image markup does. Skipped for docs-only/CI-only PRs. |
@@ -266,8 +267,8 @@ Notes:
   title/description signals but still get size/CI/binary signals.
 - **Newcomer-friendly by default** (`newcomerFriendly: true`): when the
   PR's `author_association` is `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER`,
-  or `NONE`, process nags soften — `code-without-tests` and
-  `empty-description` drop from warn to info, and the info nags
+  or `NONE`, process nags soften — `code-without-tests`,
+  `tests-removed`, and `empty-description` drop from warn to info, and the info nags
   (`vague-title`, `no-verification`, `no-linked-issue`) are suppressed.
   Risk signals (size, CI, binary, deps, repo constraints) never soften. A first PR should
   get a pointer to the test setup, not a wall of warnings; set
@@ -300,6 +301,7 @@ thresholds:
   huge: { files: 50, lines: 2000 }
   generated_heavy: { min_lines: 500, min_share: 0.8 }
   heavy_deletions: { min_deletions: 200, ratio: 4 }
+  tests_removed: { min_lines: 50 }
 ignore_paths: ["dist/**", "build/**", "**/*.snap"]
 repo_constraints:
   forbidden_paths: ["vendor/**", "*.pem"]
@@ -329,6 +331,7 @@ errors, use JSON if you need full YAML.
 | `thresholds.huge.files` / `.lines` | positive int | `50` / `2000` | `huge-diff` fires above either value. Must exceed the `large` values. |
 | `thresholds.generatedHeavy.minLines` / `.minShare` | positive int / number (0,1] | `500` / `0.8` | `generated-heavy` fires at/above both: generated/lock lines and their share of all changed lines. |
 | `thresholds.heavyDeletions.minDeletions` / `.ratio` | positive int / number [1,1000] | `200` / `4` | `heavy-deletions` fires at/above both: counted deletions and the deletions/additions ratio. |
+| `thresholds.testsRemoved.minLines` | positive int | `50` | `tests-removed` fires when net test-line loss (deleted/gutted test deletions minus surviving test additions) reaches this. |
 | `ignorePaths` | string[] | `[]` | Globs excluded from counted stats **and** every file-based signal (so ignoring `.github/**` also silences `ci-workflow-changed` — deliberately, and safe because the Action reads config from the base branch). |
 | `disableSignals` | string[] | `[]` | Signal IDs to never emit. Unknown IDs are a config error. |
 | `requireTests` | boolean | `true` | `false` disables `code-without-tests` (equivalent to listing it in `disableSignals`). |
