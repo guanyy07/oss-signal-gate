@@ -18,3 +18,16 @@ require_tests: true
 newcomer_friendly: true
 min_title_length: 10
 min_body_length: 20
+# Per-path thresholds (monorepos): each counted file joins the bucket of
+# its most specific matching rule; unset fields inherit the globals above.
+path_thresholds:
+  - pattern: "docs/**"
+    require_tests: false
+    thresholds:
+      large: { files: 100, lines: 5000 }
+      huge: { files: 200, lines: 10000 }
+  - pattern: "packages/core/**"
+    require_tests: true
+    thresholds:
+      large: { files: 5, lines: 200 }
+      huge: { files: 10, lines: 500 }

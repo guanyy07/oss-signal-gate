@@ -45,6 +45,12 @@ Config (rules externalized in your repo):
       large: { files: 20, lines: 800 }
       huge:  { files: 50, lines: 2000 }
     ignore_paths: ["dist/**", "**/*.snap"]
+    path_thresholds:           # per-directory bars (monorepos)
+      - pattern: "docs/**"
+        require_tests: false
+        thresholds: { large: { files: 100, lines: 5000 }, huge: { files: 200, lines: 10000 } }
+      - pattern: "packages/core/**"
+        thresholds: { large: { files: 5, lines: 200 }, huge: { files: 10, lines: 500 } }
     disable_signals: [no-linked-issue]
     require_tests: true
     newcomer_friendly: true

@@ -8,6 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Per-path thresholds for monorepos (`pathThresholds` / YAML
+  `path_thresholds`): glob rules give directories their own
+  `large`/`huge`/`heavyDeletions` thresholds and `requireTests` setting
+  (unset fields inherit the globals). Each counted file joins the bucket
+  of its most specific matching rule (longest literal prefix, then most
+  literal characters, then fewest wildcards, then declaration order) or
+  the default bucket, and `large-diff`/`huge-diff`, `heavy-deletions`,
+  and `code-without-tests` judge per bucket instead of on the PR total —
+  lenient `docs/**`, strict `packages/core/**`. Any touched test file
+  satisfies every bucket. `ignorePaths` and generated/`linguist-generated`
+  exclusion run first, so generated handling is not duplicated per path;
+  CI/binary/deps signals are unchanged. Strict validation: absolute/`..`
+  patterns, negation, character classes, brace expansion, duplicate
+  patterns, unknown fields, and no-override rules are config errors. The
+  card lists applied buckets, signal details name the bucket that fired,
+  and JSON adds `stats.pathRules` (effective thresholds per bucket,
+  unused rules included). Opt-in: with no rules configured, output is
+  byte-identical to before. The YAML subset now also parses sequences of
+  mappings, which the rule list needs.
 - `.gitattributes` `linguist-generated` awareness: paths the repo marks
   generated count as generated (last matching rule wins; gitignore-style
   patterns incl. character classes; `-linguist-generated`/`=false`

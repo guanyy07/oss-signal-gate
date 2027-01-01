@@ -7,6 +7,9 @@
  *     nested: value
  *   key:                  block sequence of scalars
  *     - item
+ *   key:                  block sequence of mappings (per-path rules)
+ *     - pattern: "docs/**"
+ *       require_tests: false
  *   key: [a, b]           flow sequence
  *   key: {a: 1, b: 2}     flow mapping
  *   # comments, 'single' and "double" quoted strings
@@ -132,9 +135,20 @@ function parseBlock(lines: Line[], start: number, indent: number): [unknown, num
         items.push(value);
         i = next;
       } else if (KEY_RE.test(rest) && !rest.startsWith("[") && !rest.startsWith("{")) {
-        throw new YamlError(
-          `line ${lines[i].no}: sequences of mappings are not supported in .signal-gate.yml; ` +
-          `signal-gate config only needs scalar lists.`);
+        // Sequence of mappings: "- pattern: ..." with the mapping's
+        // remaining keys indented to align under the first key
+        // (dash indent + 2). Collect this item's lines — the first key
+        // as a virtual line at that indent, plus every following line
+        // indented past the dash — and parse them as one mapping.
+        const itemIndent = indent + 2;
+        const sub: Line[] = [{ indent: itemIndent, text: rest, no: lines[i].no }];
+        let j = i + 1;
+        while (j < lines.length && lines[j].indent > indent) sub.push(lines[j++]);
+        const [value, next] = parseBlock(sub, 0, itemIndent);
+        if (next < sub.length)
+          throw new YamlError(`line ${sub[next].no}: unexpected indentation in sequence item.`);
+        items.push(value);
+        i = j;
       } else {
         items.push(parseScalar(rest, lines[i].no));
         i++;

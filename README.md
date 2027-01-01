@@ -195,6 +195,11 @@ Notes:
   Risk signals (size, CI, binary, deps) never soften. A first PR should
   get a pointer to the test setup, not a wall of warnings; set
   `newcomer_friendly: false` to judge everyone identically.
+- **Per-path thresholds for monorepos** (opt-in `pathThresholds`): counted
+  files are bucketed by the most specific matching glob rule — lenient for
+  `docs/**`, strict for `packages/core/**` — and the size, heavy-deletion,
+  and code-without-tests signals judge each bucket against its own
+  thresholds. See [Per-path thresholds](#per-path-thresholds-monorepos).
 - `no-verification` is a deterministic *presence* check (is there a note /
   test file?), never a judgement — LLM or otherwise — of whether a PR's
   claims are true.
@@ -225,9 +230,9 @@ The JSON form (`.oss-signal-gate.json`, camelCase keys: `ignorePaths`,
 `disableSignals`, `requireTests`, `newcomerFriendly`, `minTitleLength`,
 `minBodyLength`, `thresholds.generatedHeavy`, …) keeps working; if both
 exist, `.signal-gate.yml` wins. The YAML parser is a deliberately small
-subset (maps, scalar lists, flow collections, comments — zero
-dependencies); anchors/block scalars/tabs are line-numbered errors, use
-JSON if you need full YAML.
+subset (maps, scalar lists, lists of mappings, flow collections, comments
+— zero dependencies); anchors/block scalars/tabs are line-numbered
+errors, use JSON if you need full YAML.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -241,6 +246,7 @@ JSON if you need full YAML.
 | `minTitleLength` | int 0–200 | `10` | Minimum specific-title length for `vague-title`. |
 | `minBodyLength` | int 0–10000 | `20` | Minimum description length for `empty-description`. |
 | `newcomerFriendly` | boolean | `true` | Soften process nags for first-time contributors (above). Risk signals unchanged. |
+| `pathThresholds` | rule[] | `[]` | Per-path threshold rules for monorepos (below). Empty/absent = exactly the global behaviour. |
 
 Partial configs merge over the defaults field-by-field. Validation is
 strict: unknown keys, unknown signal IDs, non-integer or inverted thresholds
@@ -256,6 +262,43 @@ matches zero directories), `*` matches any characters except `/`, `?` matches
 one character except `/`. A pattern with no `/` matches the basename at any
 depth (`*.snap`). Matching is case-sensitive, paths use `/`, and dotfiles
 match (`.github/**` works).
+
+### Per-path thresholds (monorepos)
+
+Different directories deserve different bars: docs churn is cheap, core
+changes are not. `path_thresholds` (YAML) / `pathThresholds` (JSON) is a
+list of glob rules; each counted file joins the bucket of its most
+specific matching rule, or the default bucket judged by the global config:
+
+```yaml
+path_thresholds:
+  - pattern: "docs/**"            # lenient: big docs PRs are fine
+    require_tests: false
+    thresholds:
+      large: { files: 100, lines: 5000 }
+      huge: { files: 200, lines: 10000 }
+      heavy_deletions: { min_deletions: 5000, ratio: 4 }
+  - pattern: "packages/core/**"   # strict: small core diffs already warn
+    require_tests: true
+    thresholds:
+      large: { files: 5, lines: 200 }
+      huge: { files: 10, lines: 500 }
+```
+
+Semantics, exactly:
+
+| Question | Answer |
+|---|---|
+| Which signals are per-path? | `large-diff` / `huge-diff`, `heavy-deletions`, and `code-without-tests` (via each rule's `require_tests`). A rule may override any subset of `thresholds.large` / `.huge` / `.heavy_deletions` (same fields and validation as the globals) and/or `require_tests`; unset fields inherit the global config. |
+| How is size judged? | Per bucket, not on the PR total: any bucket over its `huge` threshold alerts, else any over its `large` warns, and the signal names each offending bucket with its counts and threshold. A PR spread across buckets, each under its own limit, does not fire a size signal even if the total would. |
+| Which rule wins when several match? | The most specific: longest literal prefix (before the first wildcard), then most literal characters, then fewest wildcards; exact ties go to the rule declared first. So `packages/core/**` beats `packages/**` regardless of order. |
+| Where must tests live? | Anywhere in the PR. `require_tests` decides which buckets' surviving code demands a touched test file (in either direction vs the global setting); any counted test file satisfies every bucket, since monorepo tests often live outside the package they cover. File category still decides what is code: a `.md` in a strict bucket demands no tests, code under a lenient bucket is exempt. |
+| What is *not* per-path? | Generated handling (built-in heuristic + `.gitattributes` `linguist-generated`) and `ignorePaths` run first: ignored/generated/pure-rename files never enter a bucket, so there is no per-path `generatedHeavy`. CI, binary, and dependency-manifest signals are unchanged and still see every visible file. Deleted files count toward their bucket (deletions); renames with edits count under the new path. |
+| Pattern rules | Repo-relative globs in the dialect above; `docs/` is shorthand for `docs/**`, a leading `./` is stripped, and `\` becomes `/`. Absolute paths, `..` segments, `!` negation, `[...]` classes, `{a,b}` braces, `***`, duplicate patterns, unknown fields, and rules with no override at all are config errors (exit 2), never silently ignored. File paths are normalized for matching (`./` stripped, `\` → `/`, repeated `/` collapsed); matching stays case-sensitive and `..` in a file path is not resolved. |
+| How do I see what applied? | The card lists the buckets that received counted files; JSON output adds `stats.pathRules` — one entry per rule plus the default bucket (`pattern: null`), with counted files, `+`/`-` lines, and the effective thresholds/`requireTests` each bucket was judged against, including zero-count (unused) rules. Signal details name the bucket that fired. |
+
+With no `path_thresholds` configured, output is byte-identical to the
+global-threshold behaviour — the feature is strictly opt-in.
 
 **Where config is read from:** the CLI auto-loads `./.signal-gate.yml`
 (else `./.oss-signal-gate.json`) unless `--config` or `--no-config` is
@@ -325,8 +368,9 @@ your own repository, using the workflow's read-only token.
 **What about monorepos where tests live elsewhere?**
 Test detection covers `test/`, `tests/`, `__tests__/`, `spec/`, `e2e/`,
 `testdata/`, fixtures, `*.test.*` / `*.spec.*` / `*_test.*` / `*_spec.*`,
-`test_*.py`, `conftest.py`, and `*Test.java`-style names. If your layout
-differs, set `requireTests: false` or disable `code-without-tests` for now.
+`test_*.py`, `conftest.py`, and `*Test.java`-style names, and any touched
+test file satisfies the whole PR. For per-directory bars (lenient docs,
+strict core), see [Per-path thresholds](#per-path-thresholds-monorepos).
 
 ## Validated on real PRs
 
@@ -397,7 +441,7 @@ single-digit ms even at GitHub's 3,000-file API cap) is the point.
 - [ ] Contributor-history signals (first PR, prior merged PRs)
 - [x] False-positive benchmark set from real OSS repos (`test/fixtures/real-prs.json`)
 - [ ] Repo constraint checks (CODEOWNERS paths, forbidden dirs)
-- [ ] Per-path thresholds for monorepos
+- [x] Per-path thresholds for monorepos
 
 ## Contributing
 

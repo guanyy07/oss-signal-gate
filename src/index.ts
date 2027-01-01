@@ -71,6 +71,29 @@ export interface Threshold {
   lines: number;
 }
 
+/**
+ * One per-path rule (monorepos): counted files whose path matches
+ * `pattern` are judged as their own bucket against these thresholds
+ * instead of the global ones — e.g. `docs/**` lenient, `packages/core/**`
+ * strict. Unset fields inherit the global config at resolve time, so a
+ * resolved rule always carries its effective values. Only the counted-file
+ * signals are per-path (`large-diff`/`huge-diff`, `heavy-deletions`,
+ * `code-without-tests`); generated files stay excluded via the
+ * generated/`linguist-generated` handling, and CI/binary/deps signals are
+ * unchanged. See README "Per-path thresholds".
+ */
+export interface PathThresholdRule {
+  /** Normalized repo-relative glob (see resolveConfig for validation). */
+  pattern: string;
+  thresholds: {
+    large: Threshold;
+    huge: Threshold;
+    heavyDeletions: { minDeletions: number; ratio: number };
+  };
+  /** Whether surviving code in this bucket requires a touched test file. */
+  requireTests: boolean;
+}
+
 export interface SignalGateConfig {
   thresholds: {
     large: Threshold;
@@ -82,8 +105,19 @@ export interface SignalGateConfig {
   };
   /** Globs excluded from counted stats and every file-based signal. */
   ignorePaths: string[];
+  /**
+   * Per-path threshold rules (default none). Opt-in: with no rules the
+   * analysis is exactly the global-threshold behaviour. When rules are
+   * present, each counted file joins the bucket of its most specific
+   * matching rule (or the default bucket) and the size/deletion/test
+   * signals are judged per bucket, not on the PR total.
+   */
+  pathThresholds: PathThresholdRule[];
   disableSignals: SignalId[];
-  /** When false, the code-without-tests signal never fires. */
+  /**
+   * Global default for code-without-tests; a per-path rule may override
+   * it for its bucket in either direction.
+   */
   requireTests: boolean;
   minTitleLength: number;
   minBodyLength: number;
@@ -107,6 +141,7 @@ export const DEFAULT_CONFIG: SignalGateConfig = {
     heavyDeletions: { minDeletions: 200, ratio: 4 },
   },
   ignorePaths: [],
+  pathThresholds: [],
   disableSignals: [],
   requireTests: true,
   minTitleLength: 10,
@@ -119,6 +154,7 @@ export class ConfigError extends Error {}
 const CONFIG_KEYS = new Set([
   "thresholds",
   "ignorePaths",
+  "pathThresholds",
   "disableSignals",
   "requireTests",
   "minTitleLength",
@@ -164,6 +200,162 @@ function stringArray(value: unknown, name: string): string[] {
   return [...(value as string[])];
 }
 
+interface SizeThresholds {
+  large: Threshold;
+  huge: Threshold;
+  heavyDeletions: { minDeletions: number; ratio: number };
+}
+
+/** Merge `large`/`huge` overrides over `base`; `prefix` names errors. */
+function mergeLargeHuge(
+  base: { large: Threshold; huge: Threshold },
+  input: Record<string, unknown>,
+  prefix: string,
+): { large: Threshold; huge: Threshold } {
+  const out = { large: { ...base.large }, huge: { ...base.huge } };
+  for (const tier of ["large", "huge"] as const) {
+    const t = input[tier];
+    if (t === undefined) continue;
+    if (!isRecord(t)) throw new ConfigError(`"${prefix}.${tier}" must be an object.`);
+    for (const key of Object.keys(t))
+      if (key !== "files" && key !== "lines")
+        throw new ConfigError(`Unknown ${prefix}.${tier} key "${key}". Use "files" and/or "lines".`);
+    if (t.files !== undefined) out[tier].files = positiveInt(t.files, `${prefix}.${tier}.files`);
+    if (t.lines !== undefined) out[tier].lines = positiveInt(t.lines, `${prefix}.${tier}.lines`);
+  }
+  if (out.large.files >= out.huge.files)
+    throw new ConfigError(`"${prefix}.large.files" must be smaller than "${prefix}.huge.files".`);
+  if (out.large.lines >= out.huge.lines)
+    throw new ConfigError(`"${prefix}.large.lines" must be smaller than "${prefix}.huge.lines".`);
+  return out;
+}
+
+function mergeHeavyDeletions(
+  base: { minDeletions: number; ratio: number },
+  input: unknown,
+  prefix: string,
+): { minDeletions: number; ratio: number } {
+  const out = { ...base };
+  if (input === undefined) return out;
+  if (!isRecord(input)) throw new ConfigError(`"${prefix}" must be an object.`);
+  for (const key of Object.keys(input))
+    if (key !== "minDeletions" && key !== "ratio")
+      throw new ConfigError(`Unknown ${prefix} key "${key}". Use "minDeletions" and/or "ratio".`);
+  if (input.minDeletions !== undefined)
+    out.minDeletions = positiveInt(input.minDeletions, `${prefix}.minDeletions`);
+  if (input.ratio !== undefined) {
+    if (typeof input.ratio !== "number" || !Number.isFinite(input.ratio) ||
+        input.ratio < 1 || input.ratio > 1000)
+      throw new ConfigError(
+        `"${prefix}.ratio" must be a number in [1, 1000], got ${JSON.stringify(input.ratio)}.`,
+      );
+    out.ratio = input.ratio;
+  }
+  return out;
+}
+
+/**
+ * Validate and normalize a per-path glob. Normalization: surrounding
+ * whitespace trimmed, `\` becomes `/`, leading `./` stripped, and a
+ * trailing `/` means the whole subtree (`docs/` ≡ `docs/**`, same as
+ * ignorePaths). Everything the glob dialect cannot express is a config
+ * error rather than a silently-dead rule: absolute paths, `..`/`.` path
+ * segments, empty segments (`//`), `!` negation, `[...]` character
+ * classes, `{a,b}` brace expansion, and `***`.
+ */
+function normalizeRulePattern(value: unknown, name: string): string {
+  if (typeof value !== "string" || value.trim() === "")
+    throw new ConfigError(`"${name}" must be a non-empty glob string, got ${JSON.stringify(value)}.`);
+  let p = value.trim().replace(/\\/g, "/");
+  while (p.startsWith("./")) p = p.slice(2);
+  if (p.startsWith("/"))
+    throw new ConfigError(`"${name}" must be repo-relative (no leading "/"), got "${value}".`);
+  if (p.startsWith("!"))
+    throw new ConfigError(`"${name}": "!" negation is not supported in per-path patterns, got "${value}".`);
+  if (/[\[\]{}]/.test(p))
+    throw new ConfigError(
+      `"${name}": character classes "[...]" and brace expansion "{a,b}" are not supported; ` +
+      `use "*", "**" and "?" (got "${value}").`,
+    );
+  if (p.includes("***"))
+    throw new ConfigError(`"${name}": "***" is not a glob; use "*" (within a path segment) or "**" (across segments), got "${value}".`);
+  if (p.includes("//"))
+    throw new ConfigError(`"${name}" must not contain empty path segments ("//"), got "${value}".`);
+  for (const segment of p.split("/"))
+    if (segment === ".." || segment === ".")
+      throw new ConfigError(`"${name}" must not contain "${segment}" path segments, got "${value}".`);
+  if (p.endsWith("/")) p = `${p}**`;
+  if (p === "") throw new ConfigError(`"${name}" must be a non-empty glob string, got ${JSON.stringify(value)}.`);
+  return p;
+}
+
+/**
+ * Parse the `pathThresholds` array against the already-resolved global
+ * config (rules inherit unset fields from it). Strict like the rest of
+ * the config: unknown fields, a rule with no override at all, and
+ * duplicate patterns (after normalization) are errors, never ignored.
+ */
+function resolvePathThresholds(input: unknown, cfg: SignalGateConfig): PathThresholdRule[] {
+  if (!Array.isArray(input))
+    throw new ConfigError('"pathThresholds" must be an array of rules like [{ "pattern": "docs/**", "requireTests": false }].');
+  const seen = new Set<string>();
+  return input.map((raw, i) => {
+    const name = `pathThresholds[${i}]`;
+    if (!isRecord(raw)) throw new ConfigError(`"${name}" must be an object with a "pattern".`);
+    for (const key of Object.keys(raw)) {
+      const forbidden = FORBIDDEN_KEYS.get(key);
+      if (forbidden)
+        throw new ConfigError(`Config key "${name}.${key}" is not supported: ${forbidden}. This is a hard design rule, not a setting.`);
+      if (!["pattern", "thresholds", "requireTests"].includes(key))
+        throw new ConfigError(`Unknown ${name} key "${key}". Use "pattern", "thresholds" and/or "requireTests".`);
+    }
+    if (raw.pattern === undefined) throw new ConfigError(`"${name}.pattern" is required.`);
+    const pattern = normalizeRulePattern(raw.pattern, `${name}.pattern`);
+    if (seen.has(pattern))
+      throw new ConfigError(`Duplicate per-path pattern "${pattern}" in "pathThresholds"; merge the rules for one pattern into one.`);
+    seen.add(pattern);
+    let thresholds: SizeThresholds = {
+      large: { ...cfg.thresholds.large },
+      huge: { ...cfg.thresholds.huge },
+      heavyDeletions: { ...cfg.thresholds.heavyDeletions },
+    };
+    if (raw.thresholds !== undefined) {
+      if (!isRecord(raw.thresholds)) throw new ConfigError(`"${name}.thresholds" must be an object.`);
+      for (const key of Object.keys(raw.thresholds))
+        if (!["large", "huge", "heavyDeletions"].includes(key))
+          throw new ConfigError(
+            `Unknown ${name}.thresholds key "${key}". Use "large", "huge" and/or "heavyDeletions" ` +
+            `(generated-file handling is not per-path; see linguist-generated / ignorePaths).`,
+          );
+      thresholds = {
+        ...mergeLargeHuge(thresholds, raw.thresholds, `${name}.thresholds`),
+        heavyDeletions: mergeHeavyDeletions(
+          thresholds.heavyDeletions, raw.thresholds.heavyDeletions, `${name}.thresholds.heavyDeletions`),
+      };
+    }
+    // A rule must actually override something (empty objects do not
+    // count); explicitly restating the global values is allowed, since
+    // splitting a bucket out at the same bar can be deliberate.
+    const hasThresholdOverride = isRecord(raw.thresholds) &&
+      ["large", "huge", "heavyDeletions"].some((tier) => {
+        const t = (raw.thresholds as Record<string, unknown>)[tier];
+        return isRecord(t) && Object.keys(t).length > 0;
+      });
+    if (!hasThresholdOverride && raw.requireTests === undefined)
+      throw new ConfigError(
+        `"${name}" ("${pattern}") sets neither "thresholds" nor "requireTests"; ` +
+        `a rule with no override would only split the bucket, so it is treated as a mistake.`,
+      );
+    let requireTests = cfg.requireTests;
+    if (raw.requireTests !== undefined) {
+      if (typeof raw.requireTests !== "boolean")
+        throw new ConfigError(`"${name}.requireTests" must be true or false.`);
+      requireTests = raw.requireTests;
+    }
+    return { pattern, thresholds, requireTests };
+  });
+}
+
 /**
  * Merge a partial user config over the defaults, validating strictly.
  * Unknown keys and unknown signal ids are errors, never silently ignored:
@@ -193,20 +385,9 @@ export function resolveConfig(input?: unknown): SignalGateConfig {
         throw new ConfigError(
           `Unknown thresholds key "${key}". Use "large", "huge", "generatedHeavy" and/or "heavyDeletions".`,
         );
-    for (const tier of ["large", "huge"] as const) {
-      const t = input.thresholds[tier];
-      if (t === undefined) continue;
-      if (!isRecord(t)) throw new ConfigError(`"thresholds.${tier}" must be an object.`);
-      for (const key of Object.keys(t))
-        if (key !== "files" && key !== "lines")
-          throw new ConfigError(`Unknown thresholds.${tier} key "${key}". Use "files" and/or "lines".`);
-      if (t.files !== undefined) cfg.thresholds[tier].files = positiveInt(t.files, `thresholds.${tier}.files`);
-      if (t.lines !== undefined) cfg.thresholds[tier].lines = positiveInt(t.lines, `thresholds.${tier}.lines`);
-    }
-    if (cfg.thresholds.large.files >= cfg.thresholds.huge.files)
-      throw new ConfigError('"thresholds.large.files" must be smaller than "thresholds.huge.files".');
-    if (cfg.thresholds.large.lines >= cfg.thresholds.huge.lines)
-      throw new ConfigError('"thresholds.large.lines" must be smaller than "thresholds.huge.lines".');
+    const size = mergeLargeHuge(cfg.thresholds, input.thresholds, "thresholds");
+    cfg.thresholds.large = size.large;
+    cfg.thresholds.huge = size.huge;
 
     const gh = input.thresholds.generatedHeavy;
     if (gh !== undefined) {
@@ -225,24 +406,8 @@ export function resolveConfig(input?: unknown): SignalGateConfig {
         cfg.thresholds.generatedHeavy.minShare = gh.minShare;
       }
     }
-    const hd = input.thresholds.heavyDeletions;
-    if (hd !== undefined) {
-      if (!isRecord(hd)) throw new ConfigError('"thresholds.heavyDeletions" must be an object.');
-      for (const key of Object.keys(hd))
-        if (key !== "minDeletions" && key !== "ratio")
-          throw new ConfigError(`Unknown thresholds.heavyDeletions key "${key}". Use "minDeletions" and/or "ratio".`);
-      if (hd.minDeletions !== undefined)
-        cfg.thresholds.heavyDeletions.minDeletions =
-          positiveInt(hd.minDeletions, "thresholds.heavyDeletions.minDeletions");
-      if (hd.ratio !== undefined) {
-        if (typeof hd.ratio !== "number" || !Number.isFinite(hd.ratio) ||
-            hd.ratio < 1 || hd.ratio > 1000)
-          throw new ConfigError(
-            `"thresholds.heavyDeletions.ratio" must be a number in [1, 1000], got ${JSON.stringify(hd.ratio)}.`,
-          );
-        cfg.thresholds.heavyDeletions.ratio = hd.ratio;
-      }
-    }
+    cfg.thresholds.heavyDeletions = mergeHeavyDeletions(
+      cfg.thresholds.heavyDeletions, input.thresholds.heavyDeletions, "thresholds.heavyDeletions");
   }
 
   if (input.ignorePaths !== undefined) cfg.ignorePaths = stringArray(input.ignorePaths, "ignorePaths");
@@ -271,6 +436,10 @@ export function resolveConfig(input?: unknown): SignalGateConfig {
       throw new ConfigError('"newcomerFriendly" must be true or false.');
     cfg.newcomerFriendly = input.newcomerFriendly;
   }
+  // Last: rules inherit unset thresholds/requireTests from the globals
+  // resolved above, whatever order the keys appear in the config file.
+  if (input.pathThresholds !== undefined)
+    cfg.pathThresholds = resolvePathThresholds(input.pathThresholds, cfg);
 
   return cfg;
 }
@@ -278,6 +447,7 @@ export function resolveConfig(input?: unknown): SignalGateConfig {
 
 const YAML_KEY_ALIASES: Record<string, string> = {
   ignore_paths: "ignorePaths",
+  path_thresholds: "pathThresholds",
   disable_signals: "disableSignals",
   require_tests: "requireTests",
   min_title_length: "minTitleLength",
@@ -372,6 +542,18 @@ export function matchGlob(pattern: string, path: string): boolean {
   return compileGlob(pattern)(path);
 }
 
+/** Per-bucket accounting, present only when per-path rules are configured. */
+export interface PathRuleStats {
+  /** The rule's pattern, or null for the default (no rule matched) bucket. */
+  pattern: string | null;
+  countedFiles: number;
+  additions: number;
+  deletions: number;
+  /** Effective values this bucket was judged against. */
+  requireTests: boolean;
+  thresholds: PathThresholdRule["thresholds"];
+}
+
 export interface Analysis {
   signals: Signal[];
   attention: "low" | "medium" | "high";
@@ -388,6 +570,13 @@ export interface Analysis {
     additions: number;
     deletions: number;
     categories: Record<string, number>;
+    /**
+     * One entry per configured per-path rule (declaration order) plus the
+     * default bucket last — including zero-count buckets, so an unused
+     * rule is visible. Absent entirely when no per-path rules are
+     * configured, keeping the default output unchanged.
+     */
+    pathRules?: PathRuleStats[];
   };
 }
 
@@ -651,6 +840,38 @@ function sanitizeInline(text: string, max = 120): string {
   return clean.length > max ? `${clean.slice(0, max)}…` : clean;
 }
 
+/**
+ * Path normalization for per-path matching only (GitHub paths already use
+ * `/`; this covers library/Windows callers): `\` becomes `/`, leading
+ * `./` segments are stripped, and repeated `/` collapse. Matching stays
+ * case-sensitive, like ignorePaths and git itself, and `..` segments are
+ * not resolved — `a/../docs/x` does not match `docs/**`.
+ */
+function normalizePathForMatch(filename: string): string {
+  let p = filename.replace(/\\/g, "/");
+  while (p.startsWith("./")) p = p.slice(2);
+  return p.replace(/\/{2,}/g, "/");
+}
+
+/**
+ * Rule specificity, most specific wins: longest literal prefix (before
+ * the first wildcard), then most literal characters, then fewest
+ * wildcards; exact ties go to the rule declared first. So
+ * `packages/core/**` beats `packages/**`, and a `docs/` rule beats a
+ * bare Markdown-extension rule for a file under docs/.
+ */
+function ruleSpecificity(pattern: string): [number, number, number] {
+  const firstWildcard = pattern.search(/[*?]/);
+  const literalPrefix = firstWildcard === -1 ? pattern.length : firstWildcard;
+  let literalChars = 0;
+  let wildcards = 0;
+  for (const ch of pattern) {
+    if (ch === "*" || ch === "?") wildcards++;
+    else literalChars++;
+  }
+  return [literalPrefix, literalChars, -wildcards];
+}
+
 function listFiles(files: PrFile[], max = 5): string {
   const names = files.slice(0, max).map((f) => `\`${sanitizeInline(f.filename)}\``);
   const extra = files.length > max ? ` and ${files.length - max} more` : "";
@@ -698,16 +919,86 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
     categories[cat] = (categories[cat] ?? 0) + 1;
   }
 
+  // Per-path buckets. Precedence is deliberate: ignorePaths removes a
+  // file entirely, generated (incl. linguist-generated) and pure renames
+  // are excluded from counted stats, and only then does a counted file
+  // join a bucket — the most specific matching rule, else the default
+  // bucket judged by the global config. With no rules configured there
+  // is exactly one (default) bucket holding every counted file, which
+  // is the pre-existing global behaviour.
+  const hasPathRules = cfg.pathThresholds.length > 0;
+  // Deleting code does not need new tests; only surviving/added code does.
+  // Binary/asset/data files (screenshot, icon, CSV) are not code that
+  // needs tests; counting them made asset-only PRs warn spuriously.
+  const ASSET_EXT = /\.(svg|csv|tsv)$/i;
+  const isLiveCode = (f: PrFile) =>
+    categoryOf.get(f) === "code" && f.status !== "removed" &&
+    !isBinaryFile(f.filename) && !ASSET_EXT.test(f.filename);
+  interface Bucket {
+    pattern: string | null;
+    thresholds: SizeThresholds;
+    requireTests: boolean;
+    files: PrFile[];
+    additions: number;
+    deletions: number;
+    liveCode: number;
+  }
+  const buckets: Bucket[] = cfg.pathThresholds.map((rule) => ({
+    pattern: rule.pattern,
+    thresholds: rule.thresholds,
+    requireTests: rule.requireTests,
+    files: [], additions: 0, deletions: 0, liveCode: 0,
+  }));
+  const defaultBucket: Bucket = {
+    pattern: null,
+    thresholds: {
+      large: cfg.thresholds.large,
+      huge: cfg.thresholds.huge,
+      heavyDeletions: cfg.thresholds.heavyDeletions,
+    },
+    requireTests: cfg.requireTests,
+    files: [], additions: 0, deletions: 0, liveCode: 0,
+  };
+  buckets.push(defaultBucket);
+  const compiledRules = cfg.pathThresholds.map((rule, index) => ({
+    index,
+    match: compileGlob(rule.pattern),
+    specificity: ruleSpecificity(rule.pattern),
+  }));
+  for (const f of counted) {
+    let bucket = defaultBucket;
+    if (hasPathRules) {
+      const path = normalizePathForMatch(f.filename);
+      let best: (typeof compiledRules)[number] | undefined;
+      for (const rule of compiledRules) {
+        if (!rule.match(path)) continue;
+        if (!best) { best = rule; continue; }
+        // Most specific wins; declaration order breaks exact ties
+        // because a later rule must be strictly more specific to win.
+        const [a, b] = [rule.specificity, best.specificity];
+        if (a[0] > b[0] || (a[0] === b[0] && (a[1] > b[1] || (a[1] === b[1] && a[2] > b[2]))))
+          best = rule;
+      }
+      if (best) bucket = buckets[best.index];
+    }
+    bucket.files.push(f);
+    bucket.additions += num(f.additions);
+    bucket.deletions += num(f.deletions);
+    if (isLiveCode(f)) bucket.liveCode++;
+  }
+  const bucketLabel = (b: Bucket) =>
+    b.pattern === null
+      ? "default rules (no per-path rule matched)"
+      : `per-path rule \`${sanitizeInline(b.pattern)}\``;
+
   const signals: Signal[] = [];
   const push = (s: Signal) => {
     if (!disabled.has(s.id)) signals.push(s);
   };
-  const changed = additions + deletions;
   const association = (pr.author_association ?? "").toUpperCase();
   const newcomer = cfg.newcomerFriendly && !isBot(pr) &&
     (association === "FIRST_TIME_CONTRIBUTOR" || association === "FIRST_TIMER" ||
      association === "NONE");
-  const { large, huge } = cfg.thresholds;
 
   if (typeof pr.changed_files === "number" && Number.isFinite(pr.changed_files) && pr.changed_files > allFiles.length)
     push({
@@ -717,36 +1008,57 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
       detail: `PR reports ${pr.changed_files} changed files but only ${allFiles.length} were listed (GitHub caps the files API at 3,000). Size signals below are a lower bound.`,
     });
 
-  if (counted.length > huge.files || changed > huge.lines)
+  // Size is judged per bucket: any bucket over its huge threshold
+  // alerts, else any over its large threshold warns. Without per-path
+  // rules the single default bucket reproduces the global check (and
+  // its exact wording) unchanged.
+  const sizeOffenders: Array<{ bucket: Bucket; tier: "large" | "huge" }> = [];
+  for (const b of buckets) {
+    const bucketLines = b.additions + b.deletions;
+    if (b.files.length > b.thresholds.huge.files || bucketLines > b.thresholds.huge.lines)
+      sizeOffenders.push({ bucket: b, tier: "huge" });
+    else if (b.files.length > b.thresholds.large.files || bucketLines > b.thresholds.large.lines)
+      sizeOffenders.push({ bucket: b, tier: "large" });
+  }
+  if (sizeOffenders.length > 0) {
+    const alert = sizeOffenders.some((o) => o.tier === "huge");
+    const detail = hasPathRules
+      ? sizeOffenders.map(({ bucket: b, tier }) => {
+          const t = b.thresholds[tier];
+          return `${bucketLabel(b)}: ${b.files.length} counted file(s), ` +
+            `+${b.additions}/-${b.deletions} lines (${tier} threshold: ` +
+            `>${t.files} files or >${t.lines} lines)`;
+        }).join("; ") +
+        `. Generated/lock/ignored files excluded; buckets under their own ` +
+        `thresholds are not listed.${alert ? " Consider asking for a split." : ""}`
+      : `${counted.length} counted files, +${additions}/-${deletions} lines ` +
+        `(threshold: >${sizeOffenders[0].bucket.thresholds[sizeOffenders[0].tier].files} files or ` +
+        `>${sizeOffenders[0].bucket.thresholds[sizeOffenders[0].tier].lines} lines; ` +
+        `generated/lock/ignored files excluded).${alert ? " Consider asking for a split." : ""}`;
     push({
-      id: "huge-diff",
-      severity: "alert",
-      title: "Very large diff",
-      detail: `${counted.length} counted files, +${additions}/-${deletions} lines (threshold: >${huge.files} files or >${huge.lines} lines; generated/lock/ignored files excluded). Consider asking for a split.`,
+      id: alert ? "huge-diff" : "large-diff",
+      severity: alert ? "alert" : "warn",
+      title: alert ? "Very large diff" : "Large diff",
+      detail,
     });
-  else if (counted.length > large.files || changed > large.lines)
-    push({
-      id: "large-diff",
-      severity: "warn",
-      title: "Large diff",
-      detail: `${counted.length} counted files, +${additions}/-${deletions} lines (threshold: >${large.files} files or >${large.lines} lines; generated/lock/ignored files excluded).`,
-    });
+  }
 
   const testCount = categories.test ?? 0;
-  // Deleting code does not need new tests; only surviving/added code does.
-  // Binary/asset/data files (screenshot, icon, CSV) are not code that
-  // needs tests; counting them made asset-only PRs warn spuriously.
-  const ASSET_EXT = /\.(svg|csv|tsv)$/i;
-  const liveCodeCount = counted.filter(
-    (f) => categoryOf.get(f) === "code" && f.status !== "removed" &&
-      !isBinaryFile(f.filename) && !ASSET_EXT.test(f.filename),
-  ).length;
-  if (cfg.requireTests && liveCodeCount > 0 && testCount === 0)
+  // Which buckets' surviving code requires tests is per-path; where the
+  // tests live is not: any counted test file in the PR satisfies every
+  // bucket (monorepo tests often sit outside the package they cover,
+  // and demanding same-bucket tests would false-positive on that).
+  const requiringTests = buckets.filter((b) => b.requireTests && b.liveCode > 0);
+  if (requiringTests.length > 0 && testCount === 0)
     push({
       id: "code-without-tests",
       severity: newcomer ? "info" : "warn",
       title: "Code changed, no tests touched",
-      detail: `${liveCodeCount} code file(s) changed and no test file was added or updated.` +
+      detail: (hasPathRules
+        ? `Code changed under ${requiringTests
+            .map((b) => `${bucketLabel(b)} (${b.liveCode} code file(s))`).join(", ")} ` +
+          `and no test file was added or updated anywhere in the PR.`
+        : `${requiringTests[0].liveCode} code file(s) changed and no test file was added or updated.`) +
         (newcomer ? " First-time contributor: pointing at the test setup beats a warning here." : ""),
     });
 
@@ -803,13 +1115,25 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
       detail: `${generatedLines} of ${totalLines} changed lines (${Math.round((generatedLines / totalLines) * 100)}%) are generated/lock/snapshot files (threshold: >=${ghT.minLines} lines and >=${Math.round(ghT.minShare * 100)}%), excluded from the size signals above.`,
     });
 
-  const hdT = cfg.thresholds.heavyDeletions;
-  if (deletions >= hdT.minDeletions && deletions >= hdT.ratio * Math.max(additions, 1))
+  const deletionOffenders = buckets.filter((b) => {
+    const t = b.thresholds.heavyDeletions;
+    return b.deletions >= t.minDeletions && b.deletions >= t.ratio * Math.max(b.additions, 1);
+  });
+  if (deletionOffenders.length > 0)
     push({
       id: "heavy-deletions",
       severity: "info",
       title: "Deletions far exceed additions",
-      detail: `+${additions}/-${deletions} counted lines (threshold: >=${hdT.minDeletions} deletions and >=${hdT.ratio}x additions). Often healthy dead-code removal or a revert — confirming nothing still depends on what was removed.`,
+      detail: (hasPathRules
+        ? deletionOffenders.map((b) => {
+            const t = b.thresholds.heavyDeletions;
+            return `${bucketLabel(b)}: +${b.additions}/-${b.deletions} counted lines ` +
+              `(threshold: >=${t.minDeletions} deletions and >=${t.ratio}x additions)`;
+          }).join("; ") + ". "
+        : `+${additions}/-${deletions} counted lines (threshold: ` +
+          `>=${deletionOffenders[0].thresholds.heavyDeletions.minDeletions} deletions and ` +
+          `>=${deletionOffenders[0].thresholds.heavyDeletions.ratio}x additions). `) +
+        "Often healthy dead-code removal or a revert — confirming nothing still depends on what was removed.",
     });
 
   const body = stripTemplate(rawBody);
@@ -910,6 +1234,18 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
       additions,
       deletions,
       categories,
+      ...(hasPathRules
+        ? {
+            pathRules: buckets.map((b) => ({
+              pattern: b.pattern,
+              countedFiles: b.files.length,
+              additions: b.additions,
+              deletions: b.deletions,
+              requireTests: b.requireTests,
+              thresholds: structuredClone(b.thresholds),
+            })),
+          }
+        : {}),
     },
   };
 }
@@ -925,6 +1261,19 @@ export function renderCard(pr: PullRequestInput, a: Analysis): string {
       `(+${a.stats.additions}/-${a.stats.deletions}), generated/lock/ignored files excluded.`,
     "",
   ];
+  if (a.stats.pathRules) {
+    const applied = a.stats.pathRules.filter((r) => r.countedFiles > 0);
+    lines.push(
+      applied.length
+        ? `_Per-path rules applied: ${applied.map((r) =>
+            r.pattern === null
+              ? `default (${r.countedFiles} counted file(s))`
+              : `\`${sanitizeInline(r.pattern)}\` (${r.countedFiles} counted file(s))`,
+          ).join("; ")}._`
+        : "_Per-path rules configured; no counted files to apply them to._",
+      "",
+    );
+  }
   if (!a.signals.length) lines.push("✅ No signals. Nothing here needs special attention.");
   for (const s of a.signals) lines.push(`- ${ICON[s.severity]} **${s.title}** — ${s.detail}`);
   lines.push(

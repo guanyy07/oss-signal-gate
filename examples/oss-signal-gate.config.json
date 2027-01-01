@@ -19,5 +19,35 @@
   ],
   "requireTests": true,
   "minTitleLength": 10,
-  "minBodyLength": 20
+  "minBodyLength": 20,
+  "pathThresholds": [
+    {
+      "pattern": "docs/**",
+      "requireTests": false,
+      "thresholds": {
+        "large": {
+          "files": 100,
+          "lines": 5000
+        },
+        "huge": {
+          "files": 200,
+          "lines": 10000
+        }
+      }
+    },
+    {
+      "pattern": "packages/core/**",
+      "requireTests": true,
+      "thresholds": {
+        "large": {
+          "files": 5,
+          "lines": 200
+        },
+        "huge": {
+          "files": 10,
+          "lines": 500
+        }
+      }
+    }
+  ]
 }
