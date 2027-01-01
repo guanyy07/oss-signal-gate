@@ -5,11 +5,12 @@ Realistic PR payloads in the GitHub API shape the CLI consumes
 Run them from the repo root after `npm run build`:
 
 ```bash
-npm run demo   # all three, with exit codes; CI runs this too
+npm run demo   # all three cards plus the batch ranking, with exit codes; CI runs this too
 node dist/src/cli.js examples/clean-pr.json --no-config
 node dist/src/cli.js examples/low-effort-large-pr.json --no-config
 node dist/src/cli.js examples/docs-pr.json --no-config
 node dist/src/cli.js examples/low-effort-large-pr.json --config examples/signal-gate.yml
+node dist/src/cli.js batch examples/clean-pr.json examples/docs-pr.json examples/low-effort-large-pr.json --no-config  # ranked queue; npm run demo runs this too
 ```
 
 | File | What it shows | Expected result |

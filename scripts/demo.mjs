@@ -26,4 +26,30 @@ for (const [file, expected] of cases) {
     failed = true;
   }
 }
+// Batch triage over the same three examples: the high-attention PR must
+// rank first and the clean PR last, whatever order they are passed in.
+{
+  const args = [
+    "dist/src/cli.js", "batch",
+    "examples/clean-pr.json",
+    "examples/docs-pr.json",
+    "examples/low-effort-large-pr.json",
+    "--no-config",
+  ];
+  console.log(`$ node ${args.join(" ")}`);
+  const r = spawnSync(process.execPath, args, { cwd: root, encoding: "utf8" });
+  process.stdout.write(r.stdout);
+  if (r.stderr) process.stderr.write(r.stderr);
+  console.log(`[exit ${r.status}]`);
+  const rows = r.stdout.split("\n").filter((l) => /^\| \d+ \|/.test(l));
+  if (
+    r.status !== 0 ||
+    rows.length !== 3 ||
+    !rows[0].includes("low-effort-large-pr.json") ||
+    !rows[2].includes("clean-pr.json")
+  ) {
+    console.error("demo check failed for batch: expected low-effort first, clean last, exit 0");
+    failed = true;
+  }
+}
 process.exit(failed ? 1 : 0);

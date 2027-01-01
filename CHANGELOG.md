@@ -8,6 +8,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Batch triage (`batch` subcommand, library `analyzeBatch` /
+  `renderBatchSummary`): rank a queue of PRs instead of carding one at
+  a time. Inputs are multiple PR JSON files and/or `-` for NDJSON on
+  stdin (one PR object per line, mixable with files, at most once).
+  Every PR runs the identical single-PR analysis under the identical
+  config loading (`--config` / auto-discovery / `--no-config`;
+  `--gitattributes`/`--codeowners` apply to the whole queue as
+  base-branch files, `contributorHistory` stays per-PR), and the
+  ranking is a deterministic ordering over existing outputs — attention,
+  then highest severity, alert/warn counts, counted diff size, then
+  input order — with no composite score; info signals (incl. `first-pr`
+  history context) never move a PR up the queue. Default output is a
+  Markdown table (rank, PR source/`#number`, escaped title, attention
+  and top severity, key signals with counts, counted size, suggested
+  next step); `--format json` gives `{ total, analyzed, errors,
+  byAttention, results }` with each PR's full single-PR `analysis`.
+  `--fail-on` exits 1 when any PR trips it (summary still printed).
+  Unreadable/invalid inputs become unranked error rows with source and
+  reason — never silently dropped — and exit 2, taking precedence over
+  `--fail-on`'s 1; zero PRs is an error, not an empty table. Single-PR
+  API and output are unchanged.
 - Contributor-history signals (`contributorHistory` / YAML
   `contributor_history`, opt-in, default off): `first-pr` (info) when
   history shows the author's first PR in this repository, and

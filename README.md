@@ -81,6 +81,7 @@ npx oss-signal-gate pr.json                  # Markdown card
 npx oss-signal-gate pr.json --format json    # machine-readable analysis
 cat pr.json | npx oss-signal-gate - --fail-on alert
 npx oss-signal-gate pr.json --config .oss-signal-gate.json
+npx oss-signal-gate batch pr1.json pr2.json pr3.json   # rank a queue of PRs
 npx oss-signal-gate --help
 ```
 
@@ -149,6 +150,62 @@ A clean PR produces `✅ No signals. Nothing here needs special attention.`
 from signal severities (any alert, or ≥2 warnings → `high`; one warning →
 `medium`). It is deliberately coarse — there is no 0–100 score to game or
 argue about.
+
+## Batch triage (rank a queue of PRs)
+
+A maintainer rarely faces one PR; they face a queue. `batch` runs the
+exact same per-PR analysis (same config, same signals, same attention)
+over several PR JSON files and prints one ranked summary, so you know
+where to look first:
+
+```bash
+npx oss-signal-gate batch pr1.json pr2.json pr3.json
+npx oss-signal-gate batch pr1.json pr2.json --format json --fail-on warn
+cat prs.ndjson | npx oss-signal-gate batch -   # NDJSON: one PR object per line
+```
+
+Real output of `npm run demo` (its batch case, over the bundled examples
+passed in clean/docs/low-effort order — the ranking, not the input order,
+decides):
+
+```console
+$ node dist/src/cli.js batch examples/clean-pr.json examples/docs-pr.json examples/low-effort-large-pr.json --no-config
+<!-- oss-signal-gate -->
+## 🛡️ OSS Signal Gate — batch triage
+
+3 PR(s) analyzed · attention: 1 high, 0 medium, 2 low. Ranked by attention, then highest severity, alert/warn counts, counted diff size, then input order.
+
+| # | PR | Title | Attention (top severity) | Key signals | Counted | Suggested next step |
+|---|---|---|---|---|---|---|
+| 1 | examples/low-effort-large-pr.json | update stuff | high (alert) | 🚨×1 ⚠️×3 ℹ️×2 — `huge-diff`, `code-without-tests`, `ci-workflow-changed` (+3 more) | 25 file(s) (+796/-1274) | Consider asking for a split before deep review |
+| 2 | examples/docs-pr.json | Fix typo in README installation section | low (info) | 🚨×0 ⚠️×0 ℹ️×1 — `docs-only-fix` | 1 file(s) (+1/-1) | Quick look when convenient (info only) |
+| 3 | examples/clean-pr.json | Fix off-by-one in pagination cursor when page size is 1 | low (none) | ✅ none | 2 file(s) (+34/-4) | Likely a quick review (no signals) |
+
+_Deterministic signals only: no AI-detection guessing, never auto-closes, never comments or labels. Ranking is a triage order, not a verdict._
+[exit 0]
+```
+
+**Ranking is deterministic and explainable — there is no composite
+score.** In order: (1) maintainer attention `high > medium > low`;
+(2) highest signal severity `alert > warn > info > none`; (3) number of
+alert signals, then number of warn signals; (4) counted diff size
+(additions + deletions), then counted files; (5) input order. Info
+signals deliberately never count in step 3, so contributor-history
+context (`first-pr`) cannot move a newcomer's PR up the queue. The
+"suggested next step" is a fixed mapping from the signals (forbidden
+paths → check policy first; `huge-diff` → consider asking for a split;
+any alert → review first; …), not a verdict.
+
+Semantics, exactly:
+
+| Question | Answer |
+|---|---|
+| Inputs | One or more PR JSON files, and/or `-` for NDJSON on stdin (one PR object per line, blank lines skipped; `-` at most once, may be mixed with files). A PR JSON carrying GitHub's `number` field is labelled `#123` alongside its source. Titles are escaped (`\|`, `\[`, newlines collapsed) so a title cannot break the table or smuggle a link. |
+| `--format json` | `{ total, analyzed, errors, byAttention, results }`; each result has `rank`, `id`, `number`, `title`, `attention`, `highestSeverity`, `signalCounts`, `keySignals` (top 3, highest severity first), `suggestedAction`, the full single-PR `analysis` (`signals`/`attention`/`stats`, identical to single mode), and `error`. |
+| `--fail-on` | Same meaning as single mode, over the whole queue: exit `1` when **any** PR has a signal at/above the severity; the summary is printed either way. |
+| Bad inputs | An unreadable/invalid file or NDJSON line does not abort the queue and is never silently dropped: it becomes an unranked error row (source + reason listed under the table; `rank: null`, `error: "…"` in JSON) and the rest still rank. Exit code is then `2` — taking precedence over `--fail-on`'s `1`, because part of the queue was not analyzed — with the summary still printed. |
+| Empty input | `batch` with no files, or stdin with no PR lines, is an error (exit `2`, no table), not an empty success. |
+| Config & opt-ins | Identical to single mode: `--config`, auto-discovery of `./.signal-gate.yml` / `./.oss-signal-gate.json`, and `--no-config` share the same loading path, and an invalid config is fatal (exit `2`, no summary) rather than ranking under unintended rules. `--gitattributes` / `--codeowners` describe the base branch, so in batch they apply to every PR; `contributorHistory` and `repoConstraints` behave per-PR exactly as in single mode (history data comes from each PR's own JSON). |
 
 ## Signals
 
@@ -417,6 +474,21 @@ console.log(analysis.attention, analysis.signals);
 console.log(renderCard(pr, analysis));
 ```
 
+For a queue, `analyzeBatch(entries, config?)` ranks PRs under one shared
+config (see [Batch triage](#batch-triage-rank-a-queue-of-prs) for the
+ranking rules) and `renderBatchSummary(batch)` renders the Markdown
+table. Entries are `{ id?, pr }`, or `{ id?, error }` for inputs the
+caller could not read/parse — those come back as unranked error results
+instead of being dropped. An empty entry list throws.
+
+```ts
+import { analyzeBatch, renderBatchSummary } from "oss-signal-gate";
+
+const batch = analyzeBatch([{ id: "pr-1.json", pr: pr1 }, { id: "pr-2.json", pr: pr2 }]);
+console.log(batch.byAttention, batch.results.map((r) => [r.rank, r.id, r.attention]));
+console.log(renderBatchSummary(batch));
+```
+
 ## Design principles
 
 **Why no AI detection?** "Was this written by an AI?" is the wrong question,
@@ -544,6 +616,7 @@ single-digit ms even at GitHub's 3,000-file API cap) is the point.
 - [x] False-positive benchmark set from real OSS repos (`test/fixtures/real-prs.json`)
 - [x] Repo constraint checks (CODEOWNERS paths, forbidden dirs)
 - [x] Per-path thresholds for monorepos
+- [x] Batch triage: rank a queue of PRs (`batch` subcommand / `analyzeBatch`)
 
 ## Contributing
 

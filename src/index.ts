@@ -23,6 +23,8 @@ export interface PullRequestInput {
   title: string;
   body?: string | null;
   files: PrFile[];
+  /** GitHub API field: PR number. Only used to label batch rows (`#123`). */
+  number?: number;
   /** GitHub API field: total changed files. Used to detect the 3,000-file cap. */
   changed_files?: number;
   user?: { login?: string; type?: string } | null;
@@ -1914,6 +1916,290 @@ export function renderCard(pr: PullRequestInput, a: Analysis): string {
     "",
     "_Deterministic signals only: no AI-detection guessing, never auto-closes, " +
       "never comments or labels. Signals are prompts for a human look, not a verdict._",
+  );
+  return lines.join("\n");
+}
+
+/**
+ * Batch triage: rank a queue of PRs so a maintainer knows where to look
+ * first. This is not a second scoring system — every PR runs through the
+ * exact same analyzePr (same config, same signals, same attention), and
+ * the ranking is a deterministic, explainable ordering over those
+ * existing outputs. There is no composite score.
+ *
+ * Ranking, in order (all descending except the last):
+ *   1. maintainer attention (high > medium > low)
+ *   2. highest signal severity (alert > warn > info > none)
+ *   3. number of alert signals, then number of warn signals
+ *      (info signals deliberately do not count here: contributor-history
+ *      context such as `first-pr` must never move a PR up the queue)
+ *   4. counted diff size (additions + deletions), then counted files
+ *   5. input order (stable; earlier input wins an exact tie)
+ *
+ * Entries that could not be read/parsed are carried through as error
+ * results after the ranked PRs, in input order — never silently dropped
+ * and never ranked as if they were clean PRs.
+ */
+export type BatchEntryInput =
+  | {
+      /** Caller label for this PR (CLI: the file path, or `stdin:<line>`). */
+      id?: string;
+      pr: PullRequestInput;
+    }
+  | {
+      id?: string;
+      /** Why this entry could not be analyzed (unreadable/invalid input). */
+      error: string;
+    };
+
+export interface BatchEntryResult {
+  /** 1-based rank among analyzed PRs; null for error entries. */
+  rank: number | null;
+  /** Caller-supplied id, or `#<number>` / `pr-<n>` when none was given. */
+  id: string;
+  /** GitHub PR number when the input carried one, else null. */
+  number: number | null;
+  title: string | null;
+  attention: Analysis["attention"] | null;
+  /** Highest signal severity, or null when no signal fired / on error. */
+  highestSeverity: SignalSeverity | null;
+  signalCounts: Record<SignalSeverity, number> | null;
+  /** Up to 3 signals, highest severity first (then analysis order). */
+  keySignals: Signal[];
+  /** Deterministic next-step hint derived from the signals; not a verdict. */
+  suggestedAction: string;
+  /** The full single-PR analysis, identical to analyzePr's output. */
+  analysis: Analysis | null;
+  error: string | null;
+}
+
+export interface BatchAnalysis {
+  total: number;
+  analyzed: number;
+  errors: number;
+  byAttention: Record<Analysis["attention"], number>;
+  /** Ranked analyzed PRs first, then error entries in input order. */
+  results: BatchEntryResult[];
+}
+
+const ATTENTION_RANK: Record<Analysis["attention"], number> = {
+  high: 3,
+  medium: 2,
+  low: 1,
+};
+const SEVERITY_RANK: Record<SignalSeverity, number> = {
+  alert: 3,
+  warn: 2,
+  info: 1,
+};
+
+function prNumber(pr: PullRequestInput): number | null {
+  const n = pr?.number;
+  return typeof n === "number" && Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function suggestedAction(analysis: Analysis): string {
+  const ids = new Set(analysis.signals.map((s) => s.id));
+  if (ids.has("forbidden-paths"))
+    return "Check the forbidden-path policy before reviewing";
+  if (ids.has("huge-diff"))
+    return "Consider asking for a split before deep review";
+  if (analysis.signals.some((s) => s.severity === "alert"))
+    return "Review first — alert signal(s) need a deliberate look";
+  if (analysis.signals.some((s) => s.severity === "warn"))
+    return "Review after alerts; warning(s) to address";
+  if (analysis.signals.length)
+    return "Quick look when convenient (info only)";
+  return "Likely a quick review (no signals)";
+}
+
+/**
+ * Analyze and rank a batch of PRs under one shared config (resolved
+ * once, then applied to every PR exactly as analyzePr would). Throws on
+ * an empty batch — zero PRs is a caller error, not an empty success —
+ * and on invalid config (ConfigError). Per-entry input problems are
+ * passed in as `{ error }` entries by the caller (the CLI does this for
+ * unreadable/invalid files) and come back as error results.
+ */
+export function analyzeBatch(
+  entries: BatchEntryInput[],
+  configInput?: unknown,
+): BatchAnalysis {
+  if (!Array.isArray(entries) || entries.length === 0)
+    throw new Error("analyzeBatch requires at least one PR entry (got none).");
+  const config = resolveConfig(configInput);
+
+  const analyzed: (BatchEntryResult & { inputIndex: number })[] = [];
+  const errored: BatchEntryResult[] = [];
+  entries.forEach((entry, i) => {
+    const e = entry as { id?: string; pr?: PullRequestInput; error?: string };
+    if (!e || typeof e !== "object" || (e.pr === undefined && e.error === undefined)) {
+      errored.push({
+        rank: null,
+        id: e?.id ?? `pr-${i + 1}`,
+        number: null,
+        title: null,
+        attention: null,
+        highestSeverity: null,
+        signalCounts: null,
+        keySignals: [],
+        suggestedAction: "Fix the input and re-run",
+        analysis: null,
+        error: "entry has neither a PR nor an error message",
+      });
+      return;
+    }
+    if (e.error !== undefined) {
+      errored.push({
+        rank: null,
+        id: e.id ?? `pr-${i + 1}`,
+        number: null,
+        title: null,
+        attention: null,
+        highestSeverity: null,
+        signalCounts: null,
+        keySignals: [],
+        suggestedAction: "Fix the input and re-run",
+        analysis: null,
+        error: String(e.error),
+      });
+      return;
+    }
+    const pr = e.pr as PullRequestInput;
+    const analysis = analyzePr(pr, config);
+    const signalCounts: Record<SignalSeverity, number> = { alert: 0, warn: 0, info: 0 };
+    for (const s of analysis.signals) signalCounts[s.severity]++;
+    const highestSeverity: SignalSeverity | null = signalCounts.alert
+      ? "alert"
+      : signalCounts.warn
+        ? "warn"
+        : signalCounts.info
+          ? "info"
+          : null;
+    const keySignals = analysis.signals
+      .map((s, order) => ({ s, order }))
+      .sort((a, b) => SEVERITY_RANK[b.s.severity] - SEVERITY_RANK[a.s.severity] || a.order - b.order)
+      .slice(0, 3)
+      .map(({ s }) => s);
+    const number = prNumber(pr);
+    analyzed.push({
+      inputIndex: i,
+      rank: null, // assigned after sorting
+      id: e.id ?? (number !== null ? `#${number}` : `pr-${i + 1}`),
+      number,
+      title: typeof pr.title === "string" ? pr.title : "",
+      attention: analysis.attention,
+      highestSeverity,
+      signalCounts,
+      keySignals,
+      suggestedAction: suggestedAction(analysis),
+      analysis,
+      error: null,
+    });
+  });
+
+  analyzed.sort((a, b) => {
+    const byAttention = ATTENTION_RANK[b.attention!] - ATTENTION_RANK[a.attention!];
+    if (byAttention) return byAttention;
+    const sev = (r: BatchEntryResult) =>
+      r.highestSeverity ? SEVERITY_RANK[r.highestSeverity] : 0;
+    if (sev(b) !== sev(a)) return sev(b) - sev(a);
+    if (b.signalCounts!.alert !== a.signalCounts!.alert)
+      return b.signalCounts!.alert - a.signalCounts!.alert;
+    if (b.signalCounts!.warn !== a.signalCounts!.warn)
+      return b.signalCounts!.warn - a.signalCounts!.warn;
+    const lines = (r: BatchEntryResult) =>
+      r.analysis!.stats.additions + r.analysis!.stats.deletions;
+    if (lines(b) !== lines(a)) return lines(b) - lines(a);
+    if (b.analysis!.stats.countedFiles !== a.analysis!.stats.countedFiles)
+      return b.analysis!.stats.countedFiles - a.analysis!.stats.countedFiles;
+    return a.inputIndex - b.inputIndex;
+  });
+  analyzed.forEach((r, i) => (r.rank = i + 1));
+
+  const byAttention: Record<Analysis["attention"], number> = {
+    high: 0,
+    medium: 0,
+    low: 0,
+  };
+  for (const r of analyzed) byAttention[r.attention!]++;
+
+  return {
+    total: entries.length,
+    analyzed: analyzed.length,
+    errors: errored.length,
+    byAttention,
+    results: [
+      ...analyzed.map(({ inputIndex: _inputIndex, ...r }) => r),
+      ...errored,
+    ],
+  };
+}
+
+/**
+ * Escape text for one Markdown table cell: newlines collapse to spaces,
+ * and `\`, `|`, backticks, and link brackets are escaped so a PR title
+ * like `fix | [click](evil)` cannot break the table or smuggle a link.
+ */
+function escapeTableCell(text: string, max = 100): string {
+  const flat = text.replace(/\s*\r?\n\s*/g, " ").trim();
+  const clipped = flat.length > max ? `${flat.slice(0, max)}…` : flat;
+  return clipped
+    .replace(/\\/g, "\\\\")
+    .replace(/\|/g, "\\|")
+    .replace(/`/g, "\\`")
+    .replace(/\[/g, "\\[")
+    .replace(/\]/g, "\\]");
+}
+
+/** Render the ranked batch summary as a Markdown table. */
+export function renderBatchSummary(batch: BatchAnalysis): string {
+  const lines = [
+    "<!-- oss-signal-gate -->",
+    "## 🛡️ OSS Signal Gate — batch triage",
+    "",
+    `${batch.analyzed} PR(s) analyzed` +
+      (batch.errors ? ` · ${batch.errors} input error(s)` : "") +
+      ` · attention: ${batch.byAttention.high} high, ${batch.byAttention.medium} medium, ` +
+      `${batch.byAttention.low} low. Ranked by attention, then highest severity, ` +
+      "alert/warn counts, counted diff size, then input order.",
+    "",
+    "| # | PR | Title | Attention (top severity) | Key signals | Counted | Suggested next step |",
+    "|---|---|---|---|---|---|---|",
+  ];
+  for (const r of batch.results) {
+    if (r.error !== null || !r.analysis) {
+      lines.push(
+        `| — | ${escapeTableCell(r.id)} | — | error | — | — | ${escapeTableCell(r.suggestedAction)} |`,
+      );
+      continue;
+    }
+    const counts = r.signalCounts!;
+    const key = r.keySignals.length
+      ? `🚨×${counts.alert} ⚠️×${counts.warn} ℹ️×${counts.info} — ` +
+        r.keySignals.map((s) => `\`${s.id}\``).join(", ") +
+        (r.analysis.signals.length > r.keySignals.length
+          ? ` (+${r.analysis.signals.length - r.keySignals.length} more)`
+          : "")
+      : "✅ none";
+    const label = r.number !== null ? `#${r.number} (${r.id})` : r.id;
+    lines.push(
+      `| ${r.rank} | ${escapeTableCell(label)} | ${escapeTableCell(r.title ?? "")} | ` +
+        `${r.attention} (${r.highestSeverity ?? "none"}) | ${key} | ` +
+        `${r.analysis.stats.countedFiles} file(s) (+${r.analysis.stats.additions}/-${r.analysis.stats.deletions}) | ` +
+        `${escapeTableCell(r.suggestedAction)} |`,
+    );
+  }
+  const errored = batch.results.filter((r) => r.error !== null);
+  if (errored.length) {
+    lines.push("", "**Input errors** (not analyzed, not ranked):");
+    for (const r of errored)
+      lines.push(`- \`${sanitizeInline(r.id)}\` — ${escapeTableCell(r.error!, 300)}`);
+  }
+  lines.push(
+    "",
+    "_Deterministic signals only: no AI-detection guessing, never auto-closes, " +
+      "never comments or labels. Ranking is a triage order, not a verdict._",
   );
   return lines.join("\n");
 }
