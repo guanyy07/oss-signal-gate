@@ -34,6 +34,9 @@ Options:
   --gitattributes <path> .gitattributes from the PR base branch; its
                          linguist-generated paths count as generated
                          (never take this from the PR head)
+  --codeowners <path>    CODEOWNERS from the PR base branch; consulted
+                         only when repo_constraints.codeowners is true
+                         (never take this from the PR head)
   --no-config            Do not auto-load ./.signal-gate.yml / ./.oss-signal-gate.json
   -h, --help             Show this help and exit 0
   --version              Print version and exit 0
@@ -51,6 +54,10 @@ Config (rules externalized in your repo):
         thresholds: { large: { files: 100, lines: 5000 }, huge: { files: 200, lines: 10000 } }
       - pattern: "packages/core/**"
         thresholds: { large: { files: 5, lines: 200 }, huge: { files: 10, lines: 500 } }
+    repo_constraints:          # opt-in path policy (base-branch config)
+      forbidden_paths: ["vendor/**", "*.pem"]
+      sensitive_paths: ["src/auth/**"]
+      codeowners: true         # report CODEOWNERS owners for touched paths
     disable_signals: [no-linked-issue]
     require_tests: true
     newcomer_friendly: true
@@ -79,6 +86,7 @@ interface Options {
   failOn: "alert" | "warn" | "never";
   configPath?: string;
   gitattributesPath?: string;
+  codeownersPath?: string;
   noConfig: boolean;
 }
 
@@ -110,6 +118,8 @@ function parseArgs(args: string[]): Options {
       opts.configPath = takeValue("--config");
     } else if (arg === "--gitattributes") {
       opts.gitattributesPath = takeValue("--gitattributes");
+    } else if (arg === "--codeowners") {
+      opts.codeownersPath = takeValue("--codeowners");
     } else if (arg === "--no-config") {
       opts.noConfig = true;
     } else if (["--comment", "--sticky-comment", "--auto-close", "--close", "--label", "--auto-label"].includes(arg)) {
@@ -150,6 +160,9 @@ function parsePr(raw: string): PullRequestInput {
   if (pr.gitattributes !== undefined && pr.gitattributes !== null &&
       typeof pr.gitattributes !== "string")
     fail('input "gitattributes" must be a string or null.');
+  if (pr.codeowners !== undefined && pr.codeowners !== null &&
+      typeof pr.codeowners !== "string")
+    fail('input "codeowners" must be a string or null.');
   if (!Array.isArray(pr.files)) fail('input "files" must be an array.');
   for (const [i, f] of pr.files.entries()) {
     if (typeof f !== "object" || f === null) fail(`input files[${i}] must be an object.`);
@@ -206,6 +219,13 @@ if (opts.gitattributesPath) {
     pr.gitattributes = readFileSync(opts.gitattributesPath, "utf8");
   } catch (err) {
     fail(`cannot read gitattributes "${opts.gitattributesPath}": ${(err as Error).message}`);
+  }
+}
+if (opts.codeownersPath) {
+  try {
+    pr.codeowners = readFileSync(opts.codeownersPath, "utf8");
+  } catch (err) {
+    fail(`cannot read codeowners "${opts.codeownersPath}": ${(err as Error).message}`);
   }
 }
 const config = loadConfig(opts);

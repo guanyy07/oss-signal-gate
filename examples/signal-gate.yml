@@ -18,6 +18,13 @@ require_tests: true
 newcomer_friendly: true
 min_title_length: 10
 min_body_length: 20
+# Repo constraints (opt-in): forbidden paths alert, sensitive paths warn,
+# and codeowners: true names the base-branch CODEOWNERS owners who should
+# review touched paths (it does not check whether review happened).
+repo_constraints:
+  forbidden_paths: ["vendor/**", "*.pem"]
+  sensitive_paths: ["src/auth/**"]
+  codeowners: true
 # Per-path thresholds (monorepos): each counted file joins the bucket of
 # its most specific matching rule; unset fields inherit the globals above.
 path_thresholds:

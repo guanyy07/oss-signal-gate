@@ -36,6 +36,15 @@ export interface PullRequestInput {
    * generated heuristic. CI/binary signals still see every file.
    */
   gitattributes?: string | null;
+  /**
+   * Text of the repo's CODEOWNERS file (from the PR's BASE branch,
+   * never the head: a PR must not rewrite ownership to dodge owner
+   * review). Only consulted when `repoConstraints.codeowners` is true
+   * in config; `undefined`/`null` then means "enabled but no file was
+   * supplied/found" and is reported, never silently treated as checked.
+   * An empty string is a present-but-empty file (owns nothing).
+   */
+  codeowners?: string | null;
 }
 
 export type SignalSeverity = "info" | "warn" | "alert";
@@ -63,6 +72,9 @@ export const SIGNAL_IDS = [
   "heavy-deletions",
   "files-truncated",
   "deps-changed",
+  "forbidden-paths",
+  "sensitive-paths",
+  "codeowners-review",
 ] as const;
 export type SignalId = (typeof SIGNAL_IDS)[number];
 
@@ -94,6 +106,30 @@ export interface PathThresholdRule {
   requireTests: boolean;
 }
 
+/**
+ * Repo constraint checks (opt-in, default off): paths the repo declares
+ * off-limits or sensitive, plus optional CODEOWNERS owner-review
+ * routing. Patterns use the same glob dialect and validation as
+ * per-path rules. Unlike counted-file signals, constraints see every
+ * visible file — generated, pure-rename, and deleted files included —
+ * because the constraint is about the path, not review volume
+ * (`ignorePaths` still removes a file from every signal, constraints
+ * included). These are risk/policy signals: newcomer-friendly softening
+ * and the bot exemption never apply.
+ */
+export interface RepoConstraints {
+  /** Globs that must not be touched; a hit is an alert. */
+  forbiddenPaths: string[];
+  /** Globs that need designated/sensitive review; a hit is a warn. */
+  sensitivePaths: string[];
+  /**
+   * When true, parse the supplied CODEOWNERS text (base branch) and
+   * report which owners should review the touched paths (info). This
+   * only states who should review; it never claims review happened.
+   */
+  codeowners: boolean;
+}
+
 export interface SignalGateConfig {
   thresholds: {
     large: Threshold;
@@ -113,6 +149,8 @@ export interface SignalGateConfig {
    * signals are judged per bucket, not on the PR total.
    */
   pathThresholds: PathThresholdRule[];
+  /** Repo constraints (default none/off; empty = exactly the old behaviour). */
+  repoConstraints: RepoConstraints;
   disableSignals: SignalId[];
   /**
    * Global default for code-without-tests; a per-path rule may override
@@ -142,6 +180,7 @@ export const DEFAULT_CONFIG: SignalGateConfig = {
   },
   ignorePaths: [],
   pathThresholds: [],
+  repoConstraints: { forbiddenPaths: [], sensitivePaths: [], codeowners: false },
   disableSignals: [],
   requireTests: true,
   minTitleLength: 10,
@@ -155,6 +194,7 @@ const CONFIG_KEYS = new Set([
   "thresholds",
   "ignorePaths",
   "pathThresholds",
+  "repoConstraints",
   "disableSignals",
   "requireTests",
   "minTitleLength",
@@ -263,7 +303,7 @@ function mergeHeavyDeletions(
  * segments, empty segments (`//`), `!` negation, `[...]` character
  * classes, `{a,b}` brace expansion, and `***`.
  */
-function normalizeRulePattern(value: unknown, name: string): string {
+function normalizeRulePattern(value: unknown, name: string, kind = "per-path"): string {
   if (typeof value !== "string" || value.trim() === "")
     throw new ConfigError(`"${name}" must be a non-empty glob string, got ${JSON.stringify(value)}.`);
   let p = value.trim().replace(/\\/g, "/");
@@ -271,7 +311,7 @@ function normalizeRulePattern(value: unknown, name: string): string {
   if (p.startsWith("/"))
     throw new ConfigError(`"${name}" must be repo-relative (no leading "/"), got "${value}".`);
   if (p.startsWith("!"))
-    throw new ConfigError(`"${name}": "!" negation is not supported in per-path patterns, got "${value}".`);
+    throw new ConfigError(`"${name}": "!" negation is not supported in ${kind} patterns, got "${value}".`);
   if (/[\[\]{}]/.test(p))
     throw new ConfigError(
       `"${name}": character classes "[...]" and brace expansion "{a,b}" are not supported; ` +
@@ -354,6 +394,53 @@ function resolvePathThresholds(input: unknown, cfg: SignalGateConfig): PathThres
     }
     return { pattern, thresholds, requireTests };
   });
+}
+
+/**
+ * Parse `repoConstraints` strictly, like the rest of the config:
+ * unknown fields (including the refused auto-close/comment/LLM keys),
+ * invalid globs, and duplicate patterns within one list are errors,
+ * never silently ignored — a typo must not quietly un-forbid a path.
+ * The same pattern may appear in both lists (overlap is deliberate).
+ */
+function resolveRepoConstraints(input: unknown): RepoConstraints {
+  if (!isRecord(input))
+    throw new ConfigError(
+      '"repoConstraints" must be an object like { "forbiddenPaths": ["vendor/**"], ' +
+      '"sensitivePaths": ["src/auth/**"], "codeowners": true }.');
+  for (const key of Object.keys(input)) {
+    const forbidden = FORBIDDEN_KEYS.get(key);
+    if (forbidden)
+      throw new ConfigError(`Config key "repoConstraints.${key}" is not supported: ${forbidden}. This is a hard design rule, not a setting.`);
+    if (!["forbiddenPaths", "sensitivePaths", "codeowners"].includes(key))
+      throw new ConfigError(
+        `Unknown repoConstraints key "${key}". Use "forbiddenPaths", "sensitivePaths" and/or "codeowners".`);
+  }
+  const patterns = (value: unknown, name: "forbiddenPaths" | "sensitivePaths"): string[] => {
+    if (value === undefined) return [];
+    if (!Array.isArray(value))
+      throw new ConfigError(`"repoConstraints.${name}" must be an array of glob strings.`);
+    const seen = new Set<string>();
+    return value.map((raw, i) => {
+      const pattern = normalizeRulePattern(raw, `repoConstraints.${name}[${i}]`, "repo-constraint");
+      if (seen.has(pattern))
+        throw new ConfigError(
+          `Duplicate pattern "${pattern}" in "repoConstraints.${name}"; list each pattern once.`);
+      seen.add(pattern);
+      return pattern;
+    });
+  };
+  let codeowners = false;
+  if (input.codeowners !== undefined) {
+    if (typeof input.codeowners !== "boolean")
+      throw new ConfigError('"repoConstraints.codeowners" must be true or false.');
+    codeowners = input.codeowners;
+  }
+  return {
+    forbiddenPaths: patterns(input.forbiddenPaths, "forbiddenPaths"),
+    sensitivePaths: patterns(input.sensitivePaths, "sensitivePaths"),
+    codeowners,
+  };
 }
 
 /**
@@ -440,6 +527,8 @@ export function resolveConfig(input?: unknown): SignalGateConfig {
   // resolved above, whatever order the keys appear in the config file.
   if (input.pathThresholds !== undefined)
     cfg.pathThresholds = resolvePathThresholds(input.pathThresholds, cfg);
+  if (input.repoConstraints !== undefined)
+    cfg.repoConstraints = resolveRepoConstraints(input.repoConstraints);
 
   return cfg;
 }
@@ -448,6 +537,9 @@ export function resolveConfig(input?: unknown): SignalGateConfig {
 const YAML_KEY_ALIASES: Record<string, string> = {
   ignore_paths: "ignorePaths",
   path_thresholds: "pathThresholds",
+  repo_constraints: "repoConstraints",
+  forbidden_paths: "forbiddenPaths",
+  sensitive_paths: "sensitivePaths",
   disable_signals: "disableSignals",
   require_tests: "requireTests",
   min_title_length: "minTitleLength",
@@ -554,6 +646,20 @@ export interface PathRuleStats {
   thresholds: PathThresholdRule["thresholds"];
 }
 
+/** Repo-constraint accounting, present only when constraints are configured. */
+export interface RepoConstraintStats {
+  forbiddenFiles: number;
+  sensitiveFiles: number;
+  /** Present only when `repoConstraints.codeowners` is true. */
+  codeownersFiles?: number;
+  /** Distinct owners across touched paths, first-seen order. */
+  codeownersOwners?: string[];
+  /** True when CODEOWNERS checking was enabled but no text was supplied. */
+  codeownersMissing?: boolean;
+  /** Invalid CODEOWNERS line numbers (whole file then counts as invalid). */
+  codeownersInvalidLines?: number[];
+}
+
 export interface Analysis {
   signals: Signal[];
   attention: "low" | "medium" | "high";
@@ -577,6 +683,12 @@ export interface Analysis {
      * configured, keeping the default output unchanged.
      */
     pathRules?: PathRuleStats[];
+    /**
+     * Present only when repo constraints are configured (a non-empty
+     * forbidden/sensitive list or CODEOWNERS checking on), keeping the
+     * default output unchanged.
+     */
+    repoConstraints?: RepoConstraintStats;
   };
 }
 
@@ -715,7 +827,11 @@ function matchGitattributesPattern(pattern: string, path: string): boolean {
   return matchAttrGlob(pat, path);
 }
 
-function matchAttrGlob(pat: string, target: string): boolean {
+function matchAttrGlob(
+  pat: string,
+  target: string,
+  opts: { classes?: boolean; escapes?: boolean } = {},
+): boolean {
   // DP wildcard match like compileGlob, plus [...] classes; `*`/`?`/class
   // never cross `/`, `**` crosses, `**/` also matches zero directories.
   type Tok =
@@ -730,8 +846,9 @@ function matchAttrGlob(pat: string, target: string): boolean {
         else { toks.push({ k: "any" }); i += 1; }
       } else toks.push({ k: "star" });
     } else if (c === "?") toks.push({ k: "q" });
-    else if (c === "\\" && i + 1 < pat.length) toks.push({ k: "lit", ch: pat[++i] });
-    else if (c === "[") {
+    else if (c === "\\" && opts.escapes !== false && i + 1 < pat.length)
+      toks.push({ k: "lit", ch: pat[++i] });
+    else if (c === "[" && opts.classes !== false) {
       let j = i + 1;
       const negated = pat[j] === "!" || pat[j] === "^";
       if (negated) j++;
@@ -781,6 +898,170 @@ export function linguistGenerated(
   for (const rule of rules)
     if (matchGitattributesPattern(rule.pattern, filename)) state = rule.generated;
   return state;
+}
+
+export interface CodeownersRule {
+  /** Pattern exactly as written in the file. */
+  pattern: string;
+  /**
+   * Owners as written (`@user`, `@org/team`, or an email). An empty
+   * list is meaningful: the line matches but un-owns the path (the
+   * documented way to carve an exception out of a broader rule).
+   */
+  owners: string[];
+  /** 1-based line number in the CODEOWNERS file. */
+  line: number;
+}
+
+export interface CodeownersFile {
+  rules: CodeownersRule[];
+  /**
+   * 1-based lines with invalid syntax (bad owner token, `!` negation).
+   * GitHub does not detect a CODEOWNERS file containing any invalid
+   * line at all, so when this is non-empty `rules` must not be used:
+   * analyzePr reports the file as invalid instead of guessing owners.
+   */
+  invalidLines: number[];
+}
+
+const CODEOWNER_TOKEN =
+  /^@[A-Za-z0-9][A-Za-z0-9-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)?$|^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+/**
+ * Parse CODEOWNERS text (GitHub syntax). Blank lines and `#` comment
+ * lines are ignored; a `#`-starting token after the pattern starts an
+ * inline comment. Each remaining line is a pattern followed by zero or
+ * more owners (`@user`, `@org/team`, email); zero owners un-owns.
+ * Unsupported, mirroring GitHub: `!` negation (invalid line), `[...]`
+ * character ranges and `\#` escaping (both treated literally, so they
+ * simply do not do what a gitignore author might expect), paths with
+ * spaces (the pattern is the first token, so the rest must be owners),
+ * and GitLab `[Section]` headers (parsed as a literal pattern, which
+ * matches no normal path). Owner existence/write access is not and
+ * cannot be checked here.
+ */
+export function parseCodeowners(text: string): CodeownersFile {
+  const rules: CodeownersRule[] = [];
+  const invalidLines: number[] = [];
+  const lines = String(text ?? "").split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const tokens = trimmed.split(/\s+/);
+    const commentAt = tokens.findIndex((t, idx) => idx > 0 && t.startsWith("#"));
+    const parts = commentAt === -1 ? tokens : tokens.slice(0, commentAt);
+    const [pattern, ...owners] = parts;
+    if (!pattern || pattern.startsWith("!") || pattern === "/" ||
+        owners.some((o) => !CODEOWNER_TOKEN.test(o))) {
+      invalidLines.push(i + 1);
+      continue;
+    }
+    // Dedupe owners on one line, first spelling wins (case-insensitive,
+    // as GitHub logins are).
+    const seen = new Set<string>();
+    const unique = owners.filter((o) => {
+      const key = o.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    rules.push({ pattern, owners: unique, line: i + 1 });
+  }
+  return { rules, invalidLines };
+}
+
+/**
+ * CODEOWNERS pattern matching (gitignore-style, GitHub flavour):
+ * a pattern with no slash (other than a trailing one) matches a name
+ * at any depth; a leading or middle slash anchors it to the repo
+ * root; a trailing `/` owns everything under that directory,
+ * recursively; a pattern matching a directory owns its contents
+ * (`/apps/github` covers `apps/github/src/x.ts`) — except a pattern
+ * whose last segment is a bare star ("docs/" + star matches
+ * "docs/a.md" but not "docs/sub/a.md", per GitHub's docs; adding a
+ * trailing slash to that pattern is the recursive form). Star and
+ * question-mark never cross a slash; a double-star as a whole
+ * segment matches zero or more directories; a double-star inside a
+ * segment behaves like a single star. Brackets and backslash are
+ * literal.
+ * Matching is case-sensitive.
+ */
+export function matchCodeownersPattern(pattern: string, filename: string): boolean {
+  let path = filename.replace(/\\/g, "/");
+  while (path.startsWith("./")) path = path.slice(2);
+  if (path.startsWith("/")) path = path.slice(1);
+  path = path.replace(/\/{2,}/g, "/");
+  if (!path) return false;
+  const pathSegs = path.split("/");
+
+  let pat = pattern.trim();
+  if (!pat || pat.startsWith("!")) return false;
+  let dirOnly = pat.length > 1 && pat.endsWith("/");
+  if (dirOnly) pat = pat.replace(/\/+$/, "");
+  // A trailing "/**" is the recursive-directory form (and its slash
+  // anchors the pattern: "docs/**" is root docs, unlike "docs/").
+  let anchored = pat.startsWith("/") || pat.includes("/");
+  if (pat.endsWith("/**")) {
+    dirOnly = true;
+    anchored = true;
+    pat = pat.slice(0, -3);
+    if (pat === "") return true; // "/**" owns the whole repo
+  }
+  if (pat === "**") return true;
+  const segMatch = (segPat: string, seg: string) =>
+    matchAttrGlob(segPat, seg, { classes: false, escapes: false });
+
+  if (!anchored) {
+    // Single segment: matches a file or directory name at any depth;
+    // a directory match owns the contents, a trailing "/" requires
+    // the match to be a directory (not the file itself).
+    return pathSegs.some(
+      (seg, idx) => segMatch(pat, seg) && (!dirOnly || idx < pathSegs.length - 1),
+    );
+  }
+  if (pat.startsWith("/")) pat = pat.slice(1);
+  if (!pat) return false;
+  const patSegs = pat.split("/");
+  if (patSegs.some((s) => s === "")) return false;
+  // Reachable counts of consumed path segments after each pattern
+  // segment. A pattern may consume a proper prefix of the path (it
+  // matched an ancestor directory) or the whole path.
+  let reachable = new Set<number>([0]);
+  for (const seg of patSegs) {
+    const next = new Set<number>();
+    for (const j of reachable) {
+      if (seg === "**") {
+        for (let k = j; k <= pathSegs.length; k++) next.add(k);
+      } else if (j < pathSegs.length && segMatch(seg, pathSegs[j])) {
+        next.add(j + 1);
+      }
+    }
+    reachable = next;
+    if (reachable.size === 0) return false;
+  }
+  for (const j of reachable) {
+    if (j === pathSegs.length && !dirOnly) return true;
+    // Ancestor-directory match owns the contents, except "docs/*"
+    // (last segment "*"), which GitHub limits to direct files.
+    if (j > 0 && j < pathSegs.length &&
+        (dirOnly || patSegs[patSegs.length - 1] !== "*")) return true;
+  }
+  return false;
+}
+
+/**
+ * Owners for a path: the LAST matching rule decides (owners are not
+ * merged across lines). Returns `undefined` when no rule matches, and
+ * an empty array when the last matching rule un-owns the path.
+ */
+export function codeownersFor(
+  filename: string,
+  rules: CodeownersRule[],
+): string[] | undefined {
+  let owners: string[] | undefined;
+  for (const rule of rules)
+    if (matchCodeownersPattern(rule.pattern, filename)) owners = rule.owners;
+  return owners === undefined ? undefined : [...owners];
 }
 
 /** Strip HTML comments and template boilerplate before measuring a body. */
@@ -1043,6 +1324,134 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
     });
   }
 
+  // Repo constraints. Deliberately judged on `visible` (every file
+  // except ignorePaths), not `counted`: a forbidden path is forbidden
+  // whether the change is generated, a pure rename into it, or a
+  // deletion, and owner review applies to those too. Risk/policy
+  // signals: newcomer-friendly softening and the bot exemption do not
+  // apply. A file matching several patterns in one list is reported
+  // under the first matching pattern; lists overlap freely (a file can
+  // be forbidden, sensitive, and owned at once, and each signal says
+  // its own piece).
+  const rc = cfg.repoConstraints;
+  const hasRepoConstraints =
+    rc.forbiddenPaths.length > 0 || rc.sensitivePaths.length > 0 || rc.codeowners;
+  let repoConstraintStats: RepoConstraintStats | undefined;
+  if (hasRepoConstraints) {
+    const groupByPattern = (patterns: string[]): Array<{ pattern: string; files: PrFile[] }> => {
+      const matchers = patterns.map(compileGlob);
+      const groups = patterns.map((pattern) => ({ pattern, files: [] as PrFile[] }));
+      for (const file of visible) {
+        const path = normalizePathForMatch(file.filename);
+        const idx = matchers.findIndex((m) => m(path));
+        if (idx !== -1) groups[idx].files.push(file);
+      }
+      return groups.filter((g) => g.files.length > 0);
+    };
+    const describeGroups = (groups: Array<{ pattern: string; files: PrFile[] }>) =>
+      groups.map((g) => `\`${sanitizeInline(g.pattern)}\`: ${listFiles(g.files)}`).join("; ");
+
+    const forbiddenGroups = groupByPattern(rc.forbiddenPaths);
+    const forbiddenCount = forbiddenGroups.reduce((s, g) => s + g.files.length, 0);
+    if (forbiddenCount > 0)
+      push({
+        id: "forbidden-paths",
+        severity: "alert",
+        title: "Forbidden paths touched",
+        detail: `${forbiddenCount} file(s) match forbidden path(s) from the base-branch ` +
+          `config (repoConstraints.forbiddenPaths) — ${describeGroups(forbiddenGroups)}. ` +
+          `These paths are declared off-limits (generated, renamed, and deleted files ` +
+          `count too); confirming this change is intended and by someone allowed to make it.`,
+      });
+
+    const sensitiveGroups = groupByPattern(rc.sensitivePaths);
+    const sensitiveCount = sensitiveGroups.reduce((s, g) => s + g.files.length, 0);
+    if (sensitiveCount > 0)
+      push({
+        id: "sensitive-paths",
+        severity: "warn",
+        title: "Sensitive paths touched",
+        detail: `${sensitiveCount} file(s) match sensitive path(s) from the base-branch ` +
+          `config (repoConstraints.sensitivePaths) — ${describeGroups(sensitiveGroups)}. ` +
+          `Make sure the designated reviewers for these paths look at this; ` +
+          `signal-gate does not check whether that review has happened.`,
+      });
+
+    repoConstraintStats = { forbiddenFiles: forbiddenCount, sensitiveFiles: sensitiveCount };
+
+    if (rc.codeowners) {
+      repoConstraintStats.codeownersFiles = 0;
+      repoConstraintStats.codeownersOwners = [];
+      repoConstraintStats.codeownersMissing = false;
+      repoConstraintStats.codeownersInvalidLines = [];
+      if (typeof pr.codeowners !== "string") {
+        repoConstraintStats.codeownersMissing = true;
+        push({
+          id: "codeowners-review",
+          severity: "warn",
+          title: "CODEOWNERS check could not run",
+          detail: "repoConstraints.codeowners is enabled in the base-branch config, but no " +
+            "CODEOWNERS file was supplied/found on the base branch (.github/CODEOWNERS, " +
+            "CODEOWNERS, or docs/CODEOWNERS), so owner review was not checked. Add the " +
+            "file or turn the check off — this is not a pass.",
+        });
+      } else {
+        const parsed = parseCodeowners(pr.codeowners);
+        if (parsed.invalidLines.length > 0) {
+          repoConstraintStats.codeownersInvalidLines = parsed.invalidLines;
+          const shown = parsed.invalidLines.slice(0, 10).join(", ");
+          const extra = parsed.invalidLines.length > 10
+            ? ` and ${parsed.invalidLines.length - 10} more` : "";
+          push({
+            id: "codeowners-review",
+            severity: "warn",
+            title: "CODEOWNERS file is invalid",
+            detail: `CODEOWNERS (base branch) has invalid syntax on line(s) ${shown}${extra} ` +
+              `(bad owner token or "!" negation). GitHub does not detect a CODEOWNERS file ` +
+              `with any invalid line, so no owners were requested from it and owner review ` +
+              `was not checked here either.`,
+          });
+        } else {
+          const byOwners = new Map<string, { owners: string[]; files: PrFile[] }>();
+          for (const file of visible) {
+            const owners = codeownersFor(file.filename, parsed.rules);
+            if (!owners || owners.length === 0) continue;
+            const key = owners.join("\0");
+            const group = byOwners.get(key) ?? { owners, files: [] };
+            group.files.push(file);
+            byOwners.set(key, group);
+          }
+          const groups = [...byOwners.values()];
+          const ownedCount = groups.reduce((s, g) => s + g.files.length, 0);
+          repoConstraintStats.codeownersFiles = ownedCount;
+          const seenOwners = new Set<string>();
+          for (const g of groups)
+            for (const owner of g.owners)
+              if (!seenOwners.has(owner.toLowerCase())) {
+                seenOwners.add(owner.toLowerCase());
+                repoConstraintStats.codeownersOwners.push(owner);
+              }
+          if (ownedCount > 0) {
+            const shown = groups.slice(0, 5).map((g) =>
+              `${g.owners.map((o) => `\`${sanitizeInline(o)}\``).join(", ")}: ${listFiles(g.files)}`,
+            ).join("; ");
+            const extra = groups.length > 5
+              ? `; and ${groups.length - 5} more owner group(s)` : "";
+            push({
+              id: "codeowners-review",
+              severity: "info",
+              title: "Owner review needed (CODEOWNERS)",
+              detail: `${ownedCount} file(s) are owned per CODEOWNERS (base branch, last ` +
+                `matching rule wins) — ${shown}${extra}. These owners should review the ` +
+                `paths listed; signal-gate does not check whether that review has happened, ` +
+                `or whether the owners exist or have write access.`,
+            });
+          }
+        }
+      }
+    }
+  }
+
   const testCount = categories.test ?? 0;
   // Which buckets' surviving code requires tests is per-path; where the
   // tests live is not: any counted test file in the PR satisfies every
@@ -1246,6 +1655,7 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
             })),
           }
         : {}),
+      ...(repoConstraintStats ? { repoConstraints: repoConstraintStats } : {}),
     },
   };
 }

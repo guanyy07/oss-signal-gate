@@ -20,6 +20,16 @@
   "requireTests": true,
   "minTitleLength": 10,
   "minBodyLength": 20,
+  "repoConstraints": {
+    "forbiddenPaths": [
+      "vendor/**",
+      "*.pem"
+    ],
+    "sensitivePaths": [
+      "src/auth/**"
+    ],
+    "codeowners": true
+  },
   "pathThresholds": [
     {
       "pattern": "docs/**",

@@ -20,6 +20,7 @@ list, and renders a maintainer-attention card into the job summary:
 - ⚠️ Code changed but no tests touched
 - ⚠️ Empty or near-empty PR description (untouched templates count as empty)
 - ⚠️ CI/workflow files changed
+- 🚨 Forbidden paths touched, ⚠️ sensitive paths, ℹ️ CODEOWNERS owner review needed (opt-in repo constraints)
 - ℹ️ Vague title, tests-only change, binary files, heavy deletions, and more
 
 No single magic score, **never auto-closes, never comments, never
@@ -165,6 +166,9 @@ argue about.
 | `no-verification` | ℹ️ info | Description never mentions testing/verification/repro (incl. 测试/验证） **and** no test file was touched. A bare "screenshot" claim doesn't count — actual image markup does. Skipped for docs-only/CI-only PRs. |
 | `no-linked-issue` | ℹ️ info | No `#123`, issue URL, fixes/closes/resolves/refs reference, or external-tracker link in the **title or** description (Django-style `Refs #33718 -- …` counts). Skipped for docs-only/CI-only PRs. |
 | `docs-only-fix` | ℹ️ info | Only documentation changed but the title says "fix". Often legitimate. |
+| `forbidden-paths` | 🚨 alert | A file matches `repoConstraints.forbiddenPaths` (opt-in). Names the pattern and files. |
+| `sensitive-paths` | ⚠️ warn | A file matches `repoConstraints.sensitivePaths` (opt-in): designated reviewers should look. Does not claim review happened. |
+| `codeowners-review` | ℹ️ info / ⚠️ warn | `repoConstraints.codeowners: true` and touched files have owners per the base-branch CODEOWNERS (info, owners listed); warn when the file is missing or invalid, so the check visibly did not run. Never claims review happened. |
 | `deps-changed` | ℹ️ info | Dependency manifest changed (`package.json`, `go.mod`, `Gemfile`, `requirements*.txt`, …) by a human. New dependencies are a supply-chain surface; routine bot bumps are exempt. |
 
 Notes:
@@ -192,7 +196,7 @@ Notes:
   or `NONE`, process nags soften — `code-without-tests` and
   `empty-description` drop from warn to info, and the info nags
   (`vague-title`, `no-verification`, `no-linked-issue`) are suppressed.
-  Risk signals (size, CI, binary, deps) never soften. A first PR should
+  Risk signals (size, CI, binary, deps, repo constraints) never soften. A first PR should
   get a pointer to the test setup, not a wall of warnings; set
   `newcomer_friendly: false` to judge everyone identically.
 - **Per-path thresholds for monorepos** (opt-in `pathThresholds`): counted
@@ -219,6 +223,10 @@ thresholds:
   generated_heavy: { min_lines: 500, min_share: 0.8 }
   heavy_deletions: { min_deletions: 200, ratio: 4 }
 ignore_paths: ["dist/**", "build/**", "**/*.snap"]
+repo_constraints:
+  forbidden_paths: ["vendor/**", "*.pem"]
+  sensitive_paths: ["src/auth/**"]
+  codeowners: true
 disable_signals: [no-linked-issue]
 require_tests: true
 newcomer_friendly: true
@@ -228,7 +236,7 @@ min_body_length: 20
 
 The JSON form (`.oss-signal-gate.json`, camelCase keys: `ignorePaths`,
 `disableSignals`, `requireTests`, `newcomerFriendly`, `minTitleLength`,
-`minBodyLength`, `thresholds.generatedHeavy`, …) keeps working; if both
+`minBodyLength`, `repoConstraints.forbiddenPaths`, …) keeps working; if both
 exist, `.signal-gate.yml` wins. The YAML parser is a deliberately small
 subset (maps, scalar lists, lists of mappings, flow collections, comments
 — zero dependencies); anchors/block scalars/tabs are line-numbered
@@ -247,6 +255,7 @@ errors, use JSON if you need full YAML.
 | `minBodyLength` | int 0–10000 | `20` | Minimum description length for `empty-description`. |
 | `newcomerFriendly` | boolean | `true` | Soften process nags for first-time contributors (above). Risk signals unchanged. |
 | `pathThresholds` | rule[] | `[]` | Per-path threshold rules for monorepos (below). Empty/absent = exactly the global behaviour. |
+| `repoConstraints` | object | off | Forbidden/sensitive path globs and CODEOWNERS checking (below). Empty/absent = exactly the global behaviour. |
 
 Partial configs merge over the defaults field-by-field. Validation is
 strict: unknown keys, unknown signal IDs, non-integer or inverted thresholds
@@ -299,6 +308,35 @@ Semantics, exactly:
 
 With no `path_thresholds` configured, output is byte-identical to the
 global-threshold behaviour — the feature is strictly opt-in.
+
+### Repo constraints (forbidden paths, sensitive paths, CODEOWNERS)
+
+Declare paths a PR must not touch, paths that need designated
+reviewers, and optionally have the card name the CODEOWNERS owners
+for touched paths:
+
+```yaml
+repo_constraints:
+  forbidden_paths: ["vendor/**", "*.pem"]   # 🚨 alert on any hit
+  sensitive_paths: ["src/auth/**"]          # ⚠️ warn on any hit
+  codeowners: true                          # ℹ️ owners per CODEOWNERS
+```
+
+Semantics, exactly:
+
+| Question | Answer |
+|---|---|
+| Which files are checked? | Every visible file, not just counted ones: generated/lock files, pure renames (including renaming *into* a forbidden path), and deletions all count, because the constraint is about the path, not review volume. `ignorePaths` still removes a file from every signal, constraints included — so do not ignore a path you also forbid. |
+| Pattern dialect | The config glob dialect above, with the same strict validation as per-path rules (repo-relative, no `!`/`[...]`/`{a,b}`/`***`/`..`, duplicates within one list are errors; the same pattern in both lists is deliberate overlap). `vendor/` is shorthand for `vendor/**` and is anchored at the root — use `**/vendor/**` for any depth; a slash-free pattern like `*.pem` matches the basename at any depth. A file matching several patterns in one list is reported under the first; a file can be forbidden, sensitive, and owned at once, and each signal fires. |
+| Severities / newcomers / bots | `forbidden-paths` alert, `sensitive-paths` warn, `codeowners-review` info. These are risk/policy signals: newcomer-friendly softening never applies and bot PRs are not exempt. Each can be turned off via `disableSignals`. |
+| Where does CODEOWNERS come from? | The PR **base branch**, never the head, in GitHub's own search order: `.github/CODEOWNERS`, then `CODEOWNERS`, then `docs/CODEOWNERS` (first found wins). The CLI takes `--codeowners <path>`; library input is the `codeowners` text field. Checking is opt-in (`codeowners: true`): with it off, a CODEOWNERS file changes nothing. |
+| CODEOWNERS syntax | GitHub flavour, parsed for real: `#` comments (incl. inline), blank lines, `@user` / `@org/team` / email owners, **last matching rule wins** (owners are not merged), and a bare pattern with no owners un-owns its paths. A pattern with no slash matches a name at any depth (`*.js`, `apps/`); a leading/middle slash anchors to the root (`/docs/`, `build/logs/`); a trailing `/` owns everything under the directory recursively; a pattern matching a directory owns its contents (`/apps/github`), except `docs/*`, which GitHub limits to direct files (`docs/*/` is the recursive form). `*`/`?` never cross `/`; `**` as a whole segment matches zero or more directories. |
+| What is *not* supported? | As on GitHub: `!` negation (an invalid line), `[...]` character ranges and `\#` escaping (treated literally), paths with spaces, and GitLab `[Section]` headers (parsed as a literal pattern matching no normal path). Any invalid line (bad owner token or `!`) makes the whole file invalid — GitHub does not detect such a file at all — and the card warns with the line numbers instead of guessing owners. Enabled but no CODEOWNERS found on the base branch also warns: the check visibly did not run, it is not a pass. An empty/comment-only file is valid and owns nothing. |
+| What is *not* claimed? | The signal names who *should* review; it does not check whether owner review has happened, or whether the listed owners exist or have write access (GitHub silently assigns nobody for owners without access). Pair it with branch protection / required code-owner reviews for enforcement. |
+| How do I see what applied? | JSON output adds `stats.repoConstraints` when any constraint is configured: forbidden/sensitive file counts, plus (when CODEOWNERS checking is on) owned-file count, distinct owners, and missing/invalid state. |
+
+With no `repo_constraints` configured, output is byte-identical to
+before — the feature is strictly opt-in.
 
 **Where config is read from:** the CLI auto-loads `./.signal-gate.yml`
 (else `./.oss-signal-gate.json`) unless `--config` or `--no-config` is
@@ -414,7 +452,9 @@ Signal Gate is the weaker tool:
 | Setup burden | Label config | App install, tokens, prompt/policy tuning | CODEOWNERS upkeep | One workflow file; optional JSON config |
 
 Signal Gate does not replace any of these: pair it with CODEOWNERS for
-routing and, if you want semantic review, an LLM bot for content. It only
+routing (it can read the base-branch CODEOWNERS and name the owners
+on the card, but only GitHub's required reviews enforce them) and,
+if you want semantic review, an LLM bot for content. It only
 claims the triage layer — and claims no accuracy percentage, because there
 is no public labelled benchmark behind such a number (the real-PR corpus
 above is the evidence offered instead).
@@ -440,7 +480,7 @@ single-digit ms even at GitHub's 3,000-file API cap) is the point.
 - [x] `.gitattributes` `linguist-generated` awareness
 - [ ] Contributor-history signals (first PR, prior merged PRs)
 - [x] False-positive benchmark set from real OSS repos (`test/fixtures/real-prs.json`)
-- [ ] Repo constraint checks (CODEOWNERS paths, forbidden dirs)
+- [x] Repo constraint checks (CODEOWNERS paths, forbidden dirs)
 - [x] Per-path thresholds for monorepos
 
 ## Contributing

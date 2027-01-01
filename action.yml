@@ -20,8 +20,9 @@ inputs:
   config:
     description: >-
       Path to the rules file in the repository (.signal-gate.yml or JSON;
-      may include per-path thresholds for monorepos), loaded from the PR's
-      base branch so a PR cannot weaken its own gate.
+      may include per-path thresholds for monorepos and repo constraints
+      such as forbidden/sensitive paths and CODEOWNERS checking), loaded
+      from the PR's base branch so a PR cannot weaken its own gate.
       Empty (default) auto-discovers .signal-gate.yml, then
       .oss-signal-gate.json, on the base branch; neither present means
       defaults. Set to "none" to disable config loading entirely.
@@ -105,12 +106,32 @@ runs:
           cat /tmp/osg-ga.err
           exit 2
         fi
+        # CODEOWNERS from the BASE branch too, in GitHub's own search
+        # order (.github/, then root, then docs/; first found wins): a
+        # PR must not rewrite ownership to dodge owner review. Only
+        # consulted when the base-branch config enables
+        # repo_constraints.codeowners; absent everywhere is fine here
+        # (the CLI then reports the check as not run, if enabled).
+        CO_ARGS=()
+        for co_path in ".github/CODEOWNERS" "CODEOWNERS" "docs/CODEOWNERS"; do
+          if gh api -H "Accept: application/vnd.github.raw+json" \
+               "repos/${REPO}/contents/${co_path}?ref=${BASE_SHA}" \
+               > /tmp/osg-codeowners 2>/tmp/osg-co.err; then
+            CO_ARGS=(--codeowners /tmp/osg-codeowners)
+            echo "Using CODEOWNERS from ${co_path} (base branch)."
+            break
+          elif ! grep -q "404" /tmp/osg-co.err; then
+            echo "::error::Failed to fetch ${co_path} from base branch:"
+            cat /tmp/osg-co.err
+            exit 2
+          fi
+        done
         # Write the card to the step summary first (the only output surface),
         # then propagate the exit code so fail-on really fails the job
         # (1 = gate tripped, 2 = bad input/config).
         set +e
         node "${{ github.action_path }}/dist/src/cli.js" /tmp/osg-input.json \
-          --format "${FORMAT}" --fail-on "${FAIL_ON}" "${CONFIG_ARGS[@]}" "${GA_ARGS[@]}" \
+          --format "${FORMAT}" --fail-on "${FAIL_ON}" "${CONFIG_ARGS[@]}" "${GA_ARGS[@]}" "${CO_ARGS[@]}" \
           > /tmp/osg-card.out 2>/tmp/osg-cli.err
         code=$?
         set -e

@@ -8,6 +8,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Repo constraint checks (`repoConstraints` / YAML `repo_constraints`,
+  opt-in, default off): `forbiddenPaths` globs alert
+  (`forbidden-paths`) and `sensitivePaths` globs warn
+  (`sensitive-paths`), naming the pattern and files hit. Constraints
+  judge every visible file — generated, pure-rename, and deleted files
+  included — because the constraint is about the path, not review
+  volume; `ignorePaths` still wins. Risk/policy signals: newcomer
+  softening and the bot exemption never apply. Strict validation like
+  per-path rules (unknown fields, invalid globs, duplicates within a
+  list are errors; overlap between lists is allowed).
+- CODEOWNERS owner-review routing (`repoConstraints.codeowners: true`):
+  the Action loads CODEOWNERS from the PR base branch in GitHub's
+  search order (`.github/`, root, `docs/`; CLI `--codeowners`, library
+  `codeowners` text field) and the card lists which owners should
+  review the touched paths (`codeowners-review`, info) — without
+  claiming review happened or that owners have write access. Real
+  GitHub-flavour parsing: comments (incl. inline), `@user`/`@org/team`/
+  email owners, last matching rule wins, bare pattern un-owns,
+  any-depth vs root-anchored patterns, directory recursion, and the
+  `docs/*` direct-files-only rule; `!` negation, `[...]` ranges, and
+  `\#` escaping are unsupported as on GitHub. An invalid line makes
+  the whole file invalid (as on GitHub) and a missing file warns, so
+  an enabled check that did not run is never a silent pass. JSON adds
+  `stats.repoConstraints` when constraints are configured. With no
+  repo constraints configured, output is byte-identical to before.
 - Per-path thresholds for monorepos (`pathThresholds` / YAML
   `path_thresholds`): glob rules give directories their own
   `large`/`huge`/`heavyDeletions` thresholds and `requireTests` setting
