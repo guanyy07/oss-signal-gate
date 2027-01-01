@@ -142,6 +142,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   accounts (renovate-bot, dependabot as plain users) skip description
   nagging while keeping risk signals.
 - `VERSION` now matches `package.json` (was stale at 1.0.0); a test pins it.
+- Real-corpus round 2 (15 more PRs from ripgrep, rails, react, junit5,
+  home-assistant, godot, first-contributions, kubernetes, laravel;
+  fixture now 34 cases, second round carrying `author_association`)
+  found four false positives, all fixed: `go.work.sum` is generated like
+  `go.sum` (a kubernetes vendor bump warned `code-without-tests` on it;
+  `go.work` is a deps manifest); any `*.gradle(.kts)` build script and
+  the `gradlew`/`mvnw` wrappers are infra, not code demanding tests
+  (`build.gradle` stays deps); `requirements_test.txt` /
+  `test-requirements.txt` are deps manifests, not test files (a bot bump
+  read as `tests-only`); and `empty-description` on a docs-only PR is
+  info, not warn (a two-line link fix read as medium attention).
+  Deliberately unchanged, now pinned by corpus cases: a bot bumping a
+  GitHub Action still warns `ci-workflow-changed`, and `vague-title`
+  stays suppressed for newcomer associations.
 
 ### Added
 

@@ -157,7 +157,7 @@ argue about.
 | `huge-diff` | 🚨 alert | Counted files/lines exceed the `huge` threshold (default >50 files or >2000 lines). Suppresses `large-diff`. |
 | `large-diff` | ⚠️ warn | Counted files/lines exceed the `large` threshold (default >20 files or >800 lines). |
 | `code-without-tests` | ⚠️ warn | ≥1 surviving code file changed (pure deletions don't count), no test file touched. Docs/legal/deps/infra/type-declaration/config files don't count as code. Skipped when `requireTests: false`. |
-| `empty-description` | ⚠️ warn / ℹ️ info | Body shorter than `minBodyLength` (default 20) after stripping HTML comments, headings, and empty checkboxes. Downgraded to info when the title is specific and an issue is linked (a refs-only body is thin, not empty). |
+| `empty-description` | ⚠️ warn / ℹ️ info | Body shorter than `minBodyLength` (default 20) after stripping HTML comments, headings, and empty checkboxes. Downgraded to info when the title is specific and an issue is linked (a refs-only body is thin, not empty), for first-time contributors, and on docs-only PRs (the diff and title carry the context). |
 | `ci-workflow-changed` | ⚠️ warn | `.github/workflows/**`, `.github/actions/**`, `.gitlab-ci.yml`, `.circleci/**`, `azure-pipelines.yml`, `Jenkinsfile`, or `.travis.yml` changed. |
 | `files-truncated` | ⚠️ warn | PR's `changed_files` exceeds the listed files (GitHub caps the files API at 3,000), so size signals are a lower bound. |
 | `binary-files` | ℹ️ info / ⚠️ warn | Binary-extension files changed. Info for media/docs assets and executables under test/fixture paths; warn for shipped executables/archives (`.exe`, `.dll`, `.so`, `.zip`, `.wasm`, …). |

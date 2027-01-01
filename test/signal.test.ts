@@ -342,7 +342,7 @@ test("real PR corpus: expected signals present/absent", () => {
       pr: Parameters<typeof analyzePr>[0];
     }[];
   };
-  assert.ok(fixture.cases.length >= 15);
+  assert.ok(fixture.cases.length >= 30);
   for (const c of fixture.cases) {
     const got = analyzePr(c.pr).signals.map((s) => s.id);
     for (const id of c.expectPresent)
@@ -366,8 +366,21 @@ test("categorize: real-world layouts across ecosystems", () => {
     ["LICENSE", "legal"],
     ["LICENSE-MIT", "legal"],
     ["go.mod", "deps"],
+    ["go.work", "deps"],
     ["Gemfile", "deps"],
     ["requirements-dev.txt", "deps"],
+    // A requirements manifest is deps even when its name is test-shaped
+    // (home-assistant/core#200787 read as "tests-only" before this):
+    ["requirements_test.txt", "deps"],
+    ["test-requirements.txt", "deps"],
+    ["build.gradle", "deps"],
+    ["build.gradle.kts", "deps"],
+    // Other Gradle build scripts and wrappers are infra, not code
+    // (godotengine/godot#126804 warned code-without-tests on config.gradle):
+    ["platform/android/java/app/config.gradle", "infra"],
+    ["settings.gradle.kts", "infra"],
+    ["gradlew", "infra"],
+    ["mvnw.cmd", "infra"],
     ["package.json", "deps"],
     ["Makefile", "infra"],
     ["Dockerfile", "infra"],
@@ -441,6 +454,59 @@ test("deps-changed: human manifest change is info, bot bump is silent", () => {
     ],
   });
   assert.deepEqual(bot.signals, []);
+});
+
+test("real-corpus false positives: go.work.sum, gradle scripts, docs-only empty body", () => {
+  // kubernetes/kubernetes#136246: vendor bump whose only counted "code"
+  // was go.work.sum — generated like go.sum, so no test demand.
+  const vendor = analyzePr({
+    title: "Update vendored dependencies: cadvisor, containerd",
+    body: goodBody,
+    files: [
+      { filename: "go.mod", additions: 4, deletions: 4 },
+      { filename: "go.sum", additions: 13, deletions: 16 },
+      { filename: "go.work.sum", additions: 2, deletions: 5 },
+      { filename: "vendor/example.com/lib/lib.go", additions: 200, deletions: 20 },
+    ],
+  });
+  assert.ok(!vendor.signals.some((s) => s.id === "code-without-tests"));
+  assert.ok(vendor.signals.some((s) => s.id === "deps-changed"));
+
+  // godotengine/godot#126804: a version bump in config.gradle is build
+  // config, not product code that needs unit tests.
+  const gradle = analyzePr({
+    title: "[Android] Update thirdparty OpenXR to 1.1.65",
+    body: "Bumps the vendored OpenXR loader to the latest release.",
+    files: [{ filename: "platform/android/java/app/config.gradle", additions: 1, deletions: 1 }],
+  });
+  assert.ok(!gradle.signals.some((s) => s.id === "code-without-tests"));
+
+  // home-assistant/core#200787: bot bumping requirements_test.txt is a
+  // routine deps bump, not a tests-only PR.
+  const reqBot = analyzePr({
+    title: "Update types stubs",
+    body: "",
+    user: { login: "home-assistant[bot]", type: "Bot" },
+    files: [{ filename: "requirements_test.txt", additions: 4, deletions: 4 }],
+  });
+  assert.deepEqual(reqBot.signals, []);
+
+  // BurntSushi/ripgrep#3219: docs-only with an empty body is info, not
+  // warn — the diff and title carry the context. Code with an empty
+  // body still warns.
+  const docs = analyzePr({
+    title: "doc: replace the link of 1995-watson.pdf due to previous one is lost",
+    body: "",
+    files: [{ filename: "GUIDE.md", additions: 2, deletions: 2 }],
+  });
+  assert.equal(docs.signals.find((s) => s.id === "empty-description")?.severity, "info");
+  assert.equal(docs.attention, "low");
+  const code = analyzePr({
+    title: "fix: correct the retry backoff calculation",
+    body: "",
+    files: [{ filename: "src/retry.ts", additions: 5, deletions: 2 }],
+  });
+  assert.equal(code.signals.find((s) => s.id === "empty-description")?.severity, "warn");
 });
 
 test("no-verification: tests touched or real screenshot counts, bare claim does not", () => {

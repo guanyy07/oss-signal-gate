@@ -792,7 +792,7 @@ export interface Analysis {
 }
 
 const GENERATED =
-  /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock|poetry\.lock)$|\.lock$|(^|\/)bun\.lockb$|\.snap$|(^|\/)(vendor|generated|__generated__|__snapshots__)\/|\.pb\.go$|_generated\.[a-z]+$|zz_generated\./;
+  /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum|go\.work\.sum|composer\.lock|Gemfile\.lock|poetry\.lock)$|\.lock$|(^|\/)bun\.lockb$|\.snap$|(^|\/)(vendor|generated|__generated__|__snapshots__)\/|\.pb\.go$|_generated\.[a-z]+$|zz_generated\./;
 // Note: *.min.js is deliberately NOT generated — a minified-only change with
 // no source change is exactly where a backdoor would hide; it counts as code.
 const TEST_FILE =
@@ -801,9 +801,17 @@ const DOC_FILE =
   /\.(md|mdx|rst|txt|adoc|pod)$|(^|\/)docs?\/|(^|\/)(README|CHANGELOG|CHANGES|CONTRIBUTING|AUTHORS)(\.[a-z]+)?$/i;
 const LEGAL_FILE = /(^|\/)(LICENSE|LICENCE|COPYING|NOTICE)([-.][a-z0-9.-]+)?$/i;
 const DEPS_FILE =
-  /(^|\/)(package\.json|go\.mod|Gemfile|Pipfile|composer\.json|Cargo\.toml|pyproject\.toml|pom\.xml|build\.gradle(\.kts)?|Podfile|pubspec\.yaml|mix\.exs)$|(^|\/)requirements[^/]*\.txt$|\.csproj$/i;
+  /(^|\/)(package\.json|go\.mod|go\.work|Gemfile|Pipfile|composer\.json|Cargo\.toml|pyproject\.toml|pom\.xml|build\.gradle(\.kts)?|Podfile|pubspec\.yaml|mix\.exs)$|(^|\/)requirements[^/]*\.txt$|\.csproj$/i;
+// Any *.gradle(.kts) is a Gradle build script (config.gradle, versions
+// catalogs-in-code, …), not product code demanding unit tests; the
+// canonical build.gradle stays "deps" because DEPS_FILE is checked
+// first. Wrapper scripts (gradlew/mvnw) are tooling, likewise infra.
 const INFRA_FILE =
-  /(^|\/)(Makefile|Dockerfile(\.[a-z]+)?|CMakeLists\.txt|\.gitignore|\.dockerignore|\.gitattributes|\.editorconfig|settings\.gradle(\.kts)?)$/i;
+  /(^|\/)(Makefile|Dockerfile(\.[a-z]+)?|CMakeLists\.txt|\.gitignore|\.dockerignore|\.gitattributes|\.editorconfig|[\w.-]+\.gradle(\.kts)?|gradlew(\.bat)?|mvnw(\.cmd)?)$/i;
+// requirements_test.txt / test-requirements.txt are dependency manifests,
+// not test files: the "_test." test-file pattern must not claim them
+// (a bot bumping one read as "tests-only" on home-assistant/core#200787).
+const REQUIREMENTS_FILE = /(^|\/)[\w.-]*requirements[\w.-]*\.txt$/i;
 const TYPES_FILE = /\.d\.ts$|\.pyi$/i;
 const CONFIG_FILE =
   /\.(json|ya?ml|toml|ini|cfg|properties)$|(^|\/)\.[a-z]+rc|(^|\/)[^/]+\.config\.(js|ts|mjs|cjs)$|(^|\/)\.(eslintignore|prettierignore|npmrc|nvmrc|node-version)$/i;
@@ -837,6 +845,7 @@ const FIXTURE_DIR = /(^|\/)(fixtures?|testdata|__mocks__)\//i;
 export function categorize(filename: string): FileCategory {
   if (LEGAL_FILE.test(filename)) return "legal";
   if (PROSE_DOC_FILE.test(filename) && !FIXTURE_DIR.test(filename)) return "docs";
+  if (REQUIREMENTS_FILE.test(filename)) return "deps";
   if (TEST_FILE.test(filename)) return "test";
   if (DEPS_FILE.test(filename)) return "deps";
   if (INFRA_FILE.test(filename)) return "infra";
@@ -1790,13 +1799,16 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
   if (!bot && !nothingCounted && !maintenanceTitle) {
     if (effectiveBodyLength < cfg.minBodyLength) {
       // A refs-only body ("refs #24341") plus a specific title is thin but
-      // not information-free: info, not warn (vitejs/vite#24383).
+      // not information-free: info, not warn (vitejs/vite#24383). Docs-only
+      // is the same shape: the diff and title carry the context, so a
+      // two-line link fix with no body is not medium attention
+      // (BurntSushi/ripgrep#3219); size signals still judge big docs PRs.
       const linked = hasIssueRef && !isVagueTitle(title, cfg.minTitleLength);
       push({
         id: "empty-description",
-        severity: linked || newcomer ? "info" : "warn",
+        severity: linked || newcomer || docsOnly ? "info" : "warn",
         title: linked ? "Very short PR description" : "Missing PR description",
-        detail: `Description is ${body.length} character(s)${cjkChars ? ` (${effectiveBodyLength} effective; CJK characters count double)` : ""} after stripping template boilerplate (minimum ${cfg.minBodyLength})${linked ? ", but the title/body links an issue and the title is specific" : newcomer ? "; first-time contributor — a friendly pointer to the PR template beats a warning" : "; reviewers cannot tell what or why"}.`,
+        detail: `Description is ${body.length} character(s)${cjkChars ? ` (${effectiveBodyLength} effective; CJK characters count double)` : ""} after stripping template boilerplate (minimum ${cfg.minBodyLength})${linked ? ", but the title/body links an issue and the title is specific" : newcomer ? "; first-time contributor — a friendly pointer to the PR template beats a warning" : docsOnly ? "; docs-only change — the diff and title carry the context" : "; reviewers cannot tell what or why"}.`,
       });
     } else if (!docsOnly && !ciOnly) {
       // Verification: touching tests is itself evidence (CI runs them);

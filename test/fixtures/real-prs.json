@@ -1,5 +1,5 @@
 {
- "_about": "Real PR metadata captured 2026-12-31 via gh api from 6 public repos (29 merged + 18 closed-unmerged evaluated; curated subset below). User logins anonymized; bodies truncated. expectPresent/expectAbsent are regression assertions, not exact signal sets.",
+ "_about": "Real PR metadata captured 2026-12-31 (first 19 cases, 6 repos) and 2027-01-01 (15 more cases, 10 further repos: ripgrep, rails, react, junit5, home-assistant, godot, first-contributions, kubernetes, laravel) via gh api; 23 candidate PRs evaluated in the second round, curated subset below. User logins anonymized; bodies truncated to 1500 chars. Second-round cases also carry author_association. expectPresent/expectAbsent are regression assertions, not exact signal sets.",
  "cases": [
   {
    "source": "expressjs/express#6689",
@@ -876,6 +876,984 @@
       "filename": "pkg/cmd/repo/edit/edit.go",
       "additions": 4,
       "deletions": 0,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "BurntSushi/ripgrep#3534",
+   "merged": true,
+   "note": "Rust fix merged without touching tests: code-without-tests is a true positive",
+   "expectPresent": [
+    "code-without-tests"
+   ],
+   "expectAbsent": [
+    "large-diff",
+    "empty-description"
+   ],
+   "pr": {
+    "title": "ignore: detect symlink loops above the search root",
+    "body": "Currently `check_symlink_loop` only considers directories below the starting directory. The recursive walk happily follows links to directories above that, including to `/`. I discovered this when vscode used ripgrep to search for `**/node_modules` in a project directory that contained a WINEPREFIX, including the typical `Z:\\`->`/` symlink. A few minutes later it had found 10k+ invalid matches all over my filesystem and emitted two million lines to stderr about /proc and /dev access failures, and I only noticed because it was maxing out 8 CPU cores.\r\n\r\nThis PR takes advantage of the existing `add_parents` which already walks the ancestor directories looking for things like `.gitignore`. `--follow` is added to the triggers for that walk, one dead getter is removed, and relevant supporting changes are made.\r\n\r\nThere are three new tests included. I considered trying to get them working on Windows, but decided not to since I don't have a Windows machine and the existing symlink tests are already unix-only.\r\n\r\nThis fixes the parallel walker only. The single-threaded `Walk` delegates loop detection to `walkdir`. See https://github.com/BurntSushi/walkdir/pull/220\r\n\r\nThe code and commit message for this PR were authored approximately 50% by Claude Opus 5.",
+    "changed_files": 2,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "author_association": "CONTRIBUTOR",
+    "files": [
+     {
+      "filename": "crates/ignore/src/dir.rs",
+      "additions": 29,
+      "deletions": 3,
+      "status": "modified"
+     },
+     {
+      "filename": "crates/ignore/src/walk.rs",
+      "additions": 84,
+      "deletions": 1,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "BurntSushi/ripgrep#3219",
+   "merged": true,
+   "note": "docs-only link fix, empty body: empty-description is info, not warn (was medium attention)",
+   "expectPresent": [
+    "empty-description"
+   ],
+   "expectAbsent": [
+    "code-without-tests",
+    "no-verification",
+    "no-linked-issue",
+    "docs-only-fix"
+   ],
+   "pr": {
+    "title": "doc: replace the link of 1995-watson.pdf due to previous one is lost",
+    "body": "",
+    "changed_files": 1,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "author_association": "CONTRIBUTOR",
+    "files": [
+     {
+      "filename": "GUIDE.md",
+      "additions": 2,
+      "deletions": 2,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "rails/rails#61315",
+   "merged": true,
+   "note": "NONE-association docs PR: newcomer softening + docs-only = no nagging at all",
+   "expectPresent": [],
+   "expectAbsent": [
+    "empty-description",
+    "no-verification",
+    "no-linked-issue",
+    "docs-only-fix"
+   ],
+   "pr": {
+    "title": "Document that inflections are frozen after boot [ci skip]",
+    "body": "rails/rails#57922 freezes the inflection rules once the application has booted, but it has no CHANGELOG entry, and the upgrade guide doesn't mention it.\n\nAdding or clearing rules after boot worked in Rails 8.1 and now raises a `FrozenError`. The entry and a section in the upgrade guide say so, and that the rules belong in an initializer.\n\nFollow-up to rails/rails#57922.\n",
+    "changed_files": 2,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "author_association": "NONE",
+    "files": [
+     {
+      "filename": "activesupport/CHANGELOG.md",
+      "additions": 18,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "guides/source/upgrading_ruby_on_rails.md",
+      "additions": 13,
+      "deletions": 0,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "facebook/react#37845",
+   "merged": true,
+   "note": "31-file insider backport, empty body: large-diff + empty-description true positives",
+   "expectPresent": [
+    "large-diff",
+    "empty-description",
+    "deps-changed"
+   ],
+   "expectAbsent": [
+    "huge-diff",
+    "code-without-tests"
+   ],
+   "pr": {
+    "title": "[19.3.x][Flight] Improve transport protocol",
+    "body": "",
+    "changed_files": 31,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "author_association": "COLLABORATOR",
+    "files": [
+     {
+      "filename": ".eslintrc.js",
+      "additions": 2,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "ReactVersions.js",
+      "additions": 3,
+      "deletions": 3,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-art/package.json",
+      "additions": 2,
+      "deletions": 2,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-client/src/ReactFlightClient.js",
+      "additions": 49,
+      "deletions": 22,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-client/src/ReactFlightReplyClient.js",
+      "additions": 18,
+      "deletions": 10,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-dom-bindings/package.json",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-dom/package.json",
+      "additions": 2,
+      "deletions": 2,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-dom/src/__tests__/ReactDOMFizzForm-test.js",
+      "additions": 7,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-dom/src/__tests__/ReactDOMFizzServerBrowser-test.js",
+      "additions": 10,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-dom/src/__tests__/ReactDOMFizzStaticBrowser-test.js",
+      "additions": 31,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-is/package.json",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-markup/package.json",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-reconciler/package.json",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-server-dom-esm/package.json",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-server-dom-parcel/package.json",
+      "additions": 3,
+      "deletions": 3,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-server-dom-turbopack/package.json",
+      "additions": 3,
+      "deletions": 3,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-server-dom-webpack/package.json",
+      "additions": 3,
+      "deletions": 3,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-server-dom-webpack/src/__tests__/ReactFlightDOMEdge-test.js",
+      "additions": 324,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-server-dom-webpack/src/__tests__/ReactFlightDOMForm-test.js",
+      "additions": 120,
+      "deletions": 12,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-server-dom-webpack/src/__tests__/ReactFlightDOMNode-test.js",
+      "additions": 349,
+      "deletions": 4,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-server-dom-webpack/src/__tests__/ReactFlightDOMReplyEdge-test.js",
+      "additions": 128,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-server-dom-webpack/src/__tests__/ReactFlightDOMReplyNode-test.js",
+      "additions": 25,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-server/src/ReactFlightReplyBackingFormData.js",
+      "additions": 131,
+      "deletions": 71,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-server/src/ReactFlightReplyServer.js",
+      "additions": 60,
+      "deletions": 66,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-server/src/ReactServerStreamConfigBrowser.js",
+      "additions": 73,
+      "deletions": 4,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-server/src/ReactServerStreamConfigEdge.js",
+      "additions": 80,
+      "deletions": 5,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-server/src/ReactServerStreamConfigNode.js",
+      "additions": 87,
+      "deletions": 5,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react-test-renderer/package.json",
+      "additions": 3,
+      "deletions": 3,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/react/package.json",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "packages/shared/ReactVersion.js",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "scripts/error-codes/codes.json",
+      "additions": 5,
+      "deletions": 1,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "junit-team/junit5#6446",
+   "merged": true,
+   "note": "renovate bot bumps a GitHub Action: CI warn stays (workflow changes always get a deliberate look), no process nags",
+   "expectPresent": [
+    "ci-workflow-changed"
+   ],
+   "expectAbsent": [
+    "empty-description",
+    "deps-changed",
+    "code-without-tests"
+   ],
+   "pr": {
+    "title": "Update zizmorcore/zizmor-action action to v0.10.0 (main)",
+    "body": "> [!IMPORTANT]\nMend-hosted Renovate will be moving to a proxy for Maven Central in early 2027.\n>\n>Learn more [about why we're making the change, and the dates we're currently targeting in the announcement thread](https://redirect.github.com/renovatebot/renovate/discussions/48599).\n<hr>\n\nThis PR contains the following updates:\n\n| Package | Type | Update | Change |\n|---|---|---|---|\n| [zizmorcore/zizmor-action](https://redirect.github.com/zizmorcore/zizmor-action) | action | minor | `v0.9.2` → `v0.10.0` |\n\n---\n\n> [!WARNING]\n> Some dependencies could not be looked up. Check the [Dependency Dashboard](../issues/3952) for more information.\n\n---\n\n### Release Notes\n\n<details>\n<summary>zizmorcore/zizmor-action</summary>\n\n### [`v0.10.0`](https://redirect.github.com/zizmorcore/zizmor-action/releases/tag/v0.10.0)\n\n[Compare Source](https://redirect.github.com/zizmorcore/zizmor-action/compare/v0.9.2...v0.10.0)\n\nzizmor v1.34.0 is the default version used by this action.\n\n#### New Features 🌈[🔗](https://docs.zizmor.sh/release-notes/#new-features)\n\n- New audit: [weak-keygen](https://docs.zizmor.sh/audits/#weak-keygen) detects weak key generation commands ([#&#8203;2649](https://redirect.github.com/zizmorcore/zizmor/issues/2649))\n\n#### Changes ⚠️[🔗](https://docs.zizmor.sh/release-notes/#changes)\n\n- zizmor's file-based HTTP cache has been removed, and the `--cache-dir` flag is now a no-op. A future version of zizmor may remove the `--cache-dir` flag entirely ([#&#8203;2589](https://redirect.git",
+    "changed_files": 1,
+    "user": {
+     "login": "bot[bot]",
+     "type": "Bot"
+    },
+    "author_association": "CONTRIBUTOR",
+    "files": [
+     {
+      "filename": ".github/workflows/_zizmor-analysis.yml",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "home-assistant/core#200787",
+   "merged": true,
+   "note": "bot bumps requirements_test.txt: a deps manifest, not tests-only (was mis-categorized as test file)",
+   "expectPresent": [],
+   "expectAbsent": [
+    "tests-only",
+    "deps-changed",
+    "code-without-tests",
+    "empty-description"
+   ],
+   "pr": {
+    "title": "Update types stubs",
+    "body": "> [!IMPORTANT]\nMend-hosted Renovate will be moving to a proxy for Maven Central in early 2027.\n>\n>Learn more [about why we're making the change, and the dates we're currently targeting in the announcement thread](https://redirect.github.com/renovatebot/renovate/discussions/48599).\n<hr>\n\nThis PR contains the following updates:\n\n| Package | Change | [Age](https://docs.renovatebot.com/merge-confidence/) | [Confidence](https://docs.renovatebot.com/merge-confidence/) |\n|---|---|---|---|\n| [types-PyYAML](https://redirect.github.com/python/typeshed) ([changelog](https://redirect.github.com/typeshed-internal/stub_uploader/blob/main/data/changelogs/PyYAML.md)) | `==6.0.12.20261220` → `==6.0.12.20261223` | ![age](https://developer.mend.io/api/mc/badges/age/pypi/types-pyyaml/6.0.12.20261223?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/pypi/types-pyyaml/6.0.12.20261220/6.0.12.20261223?slim=true) |\n| [types-psutil](https://redirect.github.com/python/typeshed) ([changelog](https://redirect.github.com/typeshed-internal/stub_uploader/blob/main/data/changelogs/psutil.md)) | `==7.2.2.20261217` → `==7.2.2.20261223` | ![age](https://developer.mend.io/api/mc/badges/age/pypi/types-psutil/7.2.2.20261223?slim=true) | ![confidence](https://developer.mend.io/api/mc/badges/confidence/pypi/types-psutil/7.2.2.20261217/7.2.2.20261223?slim=true) |\n| [types-pyserial](https://redirect.github.com/python/typeshed) ([changelog](https://redirect.github.com/typeshed-internal/stub_",
+    "changed_files": 1,
+    "user": {
+     "login": "bot[bot]",
+     "type": "Bot"
+    },
+    "author_association": "CONTRIBUTOR",
+    "files": [
+     {
+      "filename": "requirements_test.txt",
+      "additions": 4,
+      "deletions": 4,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "home-assistant/core#200802",
+   "merged": true,
+   "note": "maintainer dep bump touching code+tests: deps-changed info only",
+   "expectPresent": [
+    "deps-changed"
+   ],
+   "expectAbsent": [
+    "code-without-tests",
+    "large-diff",
+    "no-verification"
+   ],
+   "pr": {
+    "title": "Bump zwave-js-server-python to 0.77.0",
+    "body": "<!-- claude-projects-attribution: {\"github_login\":\"MartinHjelmare\"} -->\n<!--\n  You are amazing! Thanks for contributing to our project!\n  Please, DO NOT DELETE ANY TEXT from this template! (unless instructed).\n-->\n## Proposed change\n<!--\n  Describe the big picture of your changes here to communicate to the\n  maintainers why we should accept this pull request. If it fixes a bug\n  or resolves a feature request, be sure to link to that issue in the\n  additional information section.\n-->\n- https://github.com/home-assistant-libs/zwave-js-server-python/compare/0.76.0...0.77.0\n- Release notes: https://github.com/home-assistant-libs/zwave-js-server-python/releases/tag/0.77.0\n\nThis version contains fixes that the integration needs. Z-Wave now loads if a node was removed while routes were rebuilt (#199458, fixed in home-assistant-libs/zwave-js-server-python#1600). An error in an event handler no longer closes the connection to the server (home-assistant-libs/zwave-js-server-python#1601). The library also has the meter reset helpers that the fix for the `zwave_js.reset_meter` action (#116222) will use.\n\nBehavior changes in the integration:\n\n- The value updated trigger and the value condition have three new command class options: User Credential, Z-Wave Protocol and Z-Wave Long Range. The options must be the same as in the library.\n- A Multilevel Switch cover does not show the opening and closing states when the command class version is unknown. Before, this case raised an error.\n\n## Type",
+    "changed_files": 12,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "author_association": "MEMBER",
+    "files": [
+     {
+      "filename": "homeassistant/components/zwave_js/conditions.yaml",
+      "additions": 3,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "homeassistant/components/zwave_js/cover.py",
+      "additions": 4,
+      "deletions": 3,
+      "status": "modified"
+     },
+     {
+      "filename": "homeassistant/components/zwave_js/manifest.json",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "homeassistant/components/zwave_js/services.py",
+      "additions": 3,
+      "deletions": 2,
+      "status": "modified"
+     },
+     {
+      "filename": "homeassistant/components/zwave_js/strings.json",
+      "additions": 3,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "homeassistant/components/zwave_js/triggers.yaml",
+      "additions": 3,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "requirements_all.txt",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "tests/components/zwave_js/fixtures/controller_node_state.json",
+      "additions": 1,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "tests/components/zwave_js/fixtures/multisensor_6_state.json",
+      "additions": 1,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "tests/components/zwave_js/fixtures/wallmote_central_scene_state.json",
+      "additions": 1,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "tests/components/zwave_js/snapshots/test_diagnostics.ambr",
+      "additions": 1,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "tests/components/zwave_js/test_cover.py",
+      "additions": 11,
+      "deletions": 2,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "godotengine/godot#126804",
+   "merged": true,
+   "note": "config.gradle version bump: build script is infra, not code demanding tests (was code-without-tests warn)",
+   "expectPresent": [],
+   "expectAbsent": [
+    "code-without-tests",
+    "deps-changed",
+    "empty-description"
+   ],
+   "pr": {
+    "title": "[Android] Update thirdparty OpenXR to 1.1.65",
+    "body": "<!--\nPlease target the `master` branch and read the checklist for contributors:\nhttps://contributing.godotengine.org/en/latest/development/engine/introduction.html#checklist-for-new-contributors\n-->\n\n## Additional information\n\nFollow up to https://github.com/godotengine/godot/pull/125104 as described in https://github.com/godotengine/godot/blob/1d0a6fe97e8e19781f4915dafa6f745f795ce73e/thirdparty/README.md?plain=1#L990\n\n<!--\nProvide an explanation of your PR, including any parts you are uncertain about or that require special attention from reviewers. PR description guidelines can be found here:\nhttps://contributing.godotengine.org/en/latest/development/contribution_rules.html#explain-your-contributions\n-->\n\n\n<!--\nIf you did not write any part of this PR yourself, say that here. If you used AI for this PR, say what you used AI for specifically.\n-->\n",
+    "changed_files": 1,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "author_association": "CONTRIBUTOR",
+    "files": [
+     {
+      "filename": "platform/android/java/app/config.gradle",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "firstcontributions/first-contributions#131044",
+   "merged": true,
+   "note": "first-PR archetype: one-line Contributors.md addition, short body, no signals",
+   "expectPresent": [],
+   "expectAbsent": [
+    "empty-description",
+    "docs-only-fix",
+    "code-without-tests",
+    "no-linked-issue"
+   ],
+   "pr": {
+    "title": "Add Piyush Yadav to Contributors list",
+    "body": "Hello, I am new to open source. Just learning. Hehe",
+    "changed_files": 1,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "author_association": "CONTRIBUTOR",
+    "files": [
+     {
+      "filename": "Contributors.md",
+      "additions": 1,
+      "deletions": 0,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "kubernetes/kubernetes#145549",
+   "merged": true,
+   "note": "one-line Go change, no test touched: code-without-tests true positive even at 1 line",
+   "expectPresent": [
+    "code-without-tests"
+   ],
+   "expectAbsent": [
+    "large-diff",
+    "empty-description"
+   ],
+   "pr": {
+    "title": "Use configured renew deadline for CLE lease client",
+    "body": "#### What type of PR is this?\n/kind bug\n/sig api-machinery\n\n#### What this PR does / why we need it:\nThe `RunWithLeaderElection` function created the lock for the `kube-system/leader-election-controller`\nlease with `resourcelock.NewFromKubeconfig(..., config, 10)`. The last parameter is\n`renewDeadline time.Duration`. Since `time.Duration` is an int64 count of nanoseconds, `10` is 10ns,\nso the client timeout was always clamped to 1s instead of `RenewDeadline/2` (5s by default),\nignoring `--coordinated-leadership-renew-deadline`.\n\nThis PR passes `timers.RenewDeadline`, which the elector in the same function already uses.\n\n#### Which issue(s) this PR is related to:\nFixes #145548\n\n#### Special notes for your reviewer:\nOne-line change. Not covered by a unit test because the timeout is applied to an internal copy of the\nrest config; happy to add one if preferred.\n\n#### Does this PR introduce a user-facing change?\n```release-note\nFixed the coordinated leader election controller in kube-apiserver using a fixed 1s client timeout\nfor its own lease instead of half of the configured renew deadline (5s by default).\n```\n\n#### AI usage disclosure:\nYES. Generative AI assisted with drafting this PR description. I found and verified the change myself (code review, build and unit tests), and the commit message is my own.",
+    "changed_files": 1,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "author_association": "CONTRIBUTOR",
+    "files": [
+     {
+      "filename": "pkg/controlplane/controller/leaderelection/run_with_leaderelection.go",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "facebook/react#39017",
+   "merged": false,
+   "note": "NONE-association PR titled 'test': vague-title suppressed for newcomers by design; softened infos remain",
+   "expectPresent": [
+    "code-without-tests",
+    "empty-description"
+   ],
+   "expectAbsent": [
+    "vague-title",
+    "no-linked-issue",
+    "no-verification"
+   ],
+   "pr": {
+    "title": "test",
+    "body": "<!--\n  Thanks for submitting a pull request!\n  We appreciate you spending the time to work on these changes. Please provide enough information so that others can review your pull request. The three fields below are mandatory.\n\n  Before submitting a pull request, please make sure the following is done:\n\n  1. Fork [the repository](https://github.com/react/react) and create your branch from `main`.\n  2. Run `yarn` in the repository root.\n  3. If you've fixed a bug or added code that should be tested, add tests!\n  4. Ensure the test suite passes (`yarn test`). Tip: `yarn test --watch TestName` is helpful in development.\n  5. Run `yarn test --prod` to test in the production environment. It supports the same options as `yarn test`.\n  6. If you need a debugger, run `yarn test --debug --watch TestName`, open `chrome://inspect`, and press \"Inspect\".\n  7. Format your code with [prettier](https://github.com/prettier/prettier) (`yarn prettier`).\n  8. Make sure your code lints (`yarn lint`). Tip: `yarn linc` to only check changed files.\n  9. Run the [Flow](https://flowtype.org/) type checks (`yarn flow`).\n  10. If you haven't already, complete the CLA.\n\n  Learn more about contributing: https://reactjs.org/docs/how-to-contribute.html\n-->\n\n## Summary\n\n<!--\n Explain the **motivation** for making this change. What existing problem does the pull request solve?\n-->\n\n## How did you test this change?\n\n<!--\n  Demonstrate the code is solid. Example: The exact commands you ran and their output, scre",
+    "changed_files": 1,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "author_association": "NONE",
+    "files": [
+     {
+      "filename": "myfile.py",
+      "additions": 1,
+      "deletions": 0,
+      "status": "added"
+     }
+    ]
+   }
+  },
+  {
+   "source": "home-assistant/core#185565",
+   "merged": false,
+   "note": "19-file closed-unmerged migration with tests: large-diff true positive, no test nag",
+   "expectPresent": [
+    "large-diff",
+    "deps-changed"
+   ],
+   "expectAbsent": [
+    "huge-diff",
+    "code-without-tests",
+    "empty-description"
+   ],
+   "pr": {
+    "title": "Migrate FortiOS to config entries and asynchronous device tracking",
+    "body": "<!--\n  You are amazing! Thanks for contributing to our project!\n  Please, DO NOT DELETE ANY TEXT from this template! (unless instructed).\n-->\n## Breaking change\n\nFortiOS now supports configuration through Devices & services. Legacy YAML tracking continues to work until its planned removal in Home Assistant 2027.5; YAML is not imported automatically. A migration repair directs users to note their credentials and tracked devices, remove only FortiOS YAML blocks and relevant tracked entries in known_devices.yaml, restart, and then configure the UI integration and enable trackers. Review person assignments and automation references if entity IDs change. The UI integration requires FortiOS 6.4.3 or newer and uses fixed 12-second polling and a three-minute grace period; custom legacy settings are not imported.\n<!--\n  If your PR contains a breaking change for existing users, it is important\n  to tell them what breaks, how to make it work again and why we did this.\n  This piece of text is published with the release notes, so it helps if you\n  write it towards our users, not us.\n  Note: Remove this section if this PR is NOT a breaking change.\n-->\n\n\n## Proposed change\n\nMigrate FortiOS from DeviceScanner to a config flow and ScannerEntity platform, using one asynchronous coordinator and Home Assistant's shared aiohttp session. Trackers are identified by FortiGate serial plus master MAC, provide network MAC device information, appear when first online, use a consider-home grace period, a",
+    "changed_files": 19,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "author_association": "CONTRIBUTOR",
+    "files": [
+     {
+      "filename": "CODEOWNERS",
+      "additions": 1,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "homeassistant/components/fortios/__init__.py",
+      "additions": 51,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "homeassistant/components/fortios/client.py",
+      "additions": 118,
+      "deletions": 0,
+      "status": "added"
+     },
+     {
+      "filename": "homeassistant/components/fortios/config_flow.py",
+      "additions": 91,
+      "deletions": 0,
+      "status": "added"
+     },
+     {
+      "filename": "homeassistant/components/fortios/const.py",
+      "additions": 7,
+      "deletions": 0,
+      "status": "added"
+     },
+     {
+      "filename": "homeassistant/components/fortios/coordinator.py",
+      "additions": 62,
+      "deletions": 0,
+      "status": "added"
+     },
+     {
+      "filename": "homeassistant/components/fortios/device_tracker.py",
+      "additions": 147,
+      "deletions": 87,
+      "status": "modified"
+     },
+     {
+      "filename": "homeassistant/components/fortios/manifest.json",
+      "additions": 4,
+      "deletions": 2,
+      "status": "modified"
+     },
+     {
+      "filename": "homeassistant/components/fortios/strings.json",
+      "additions": 49,
+      "deletions": 0,
+      "status": "added"
+     },
+     {
+      "filename": "homeassistant/generated/config_flows.py",
+      "additions": 1,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "homeassistant/generated/integrations.json",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "requirements_all.txt",
+      "additions": 3,
+      "deletions": 3,
+      "status": "modified"
+     },
+     {
+      "filename": "script/hassfest/requirements.py",
+      "additions": 0,
+      "deletions": 2,
+      "status": "modified"
+     },
+     {
+      "filename": "tests/components/fortios/__init__.py",
+      "additions": 1,
+      "deletions": 0,
+      "status": "added"
+     },
+     {
+      "filename": "tests/components/fortios/conftest.py",
+      "additions": 51,
+      "deletions": 0,
+      "status": "added"
+     },
+     {
+      "filename": "tests/components/fortios/test_client.py",
+      "additions": 158,
+      "deletions": 0,
+      "status": "added"
+     },
+     {
+      "filename": "tests/components/fortios/test_config_flow.py",
+      "additions": 158,
+      "deletions": 0,
+      "status": "added"
+     },
+     {
+      "filename": "tests/components/fortios/test_device_tracker.py",
+      "additions": 256,
+      "deletions": 0,
+      "status": "added"
+     },
+     {
+      "filename": "tests/components/fortios/test_init.py",
+      "additions": 212,
+      "deletions": 0,
+      "status": "added"
+     }
+    ]
+   }
+  },
+  {
+   "source": "laravel/framework#63170",
+   "merged": true,
+   "note": "clean PHP feature with tests and linked context: zero signals",
+   "expectPresent": [],
+   "expectAbsent": [
+    "code-without-tests",
+    "no-verification",
+    "no-linked-issue",
+    "empty-description",
+    "large-diff"
+   ],
+   "pr": {
+    "title": "[13.x] Add a command to generate an OPcache preload file",
+    "body": "Using some more holiday tokens on performance. This one comes from laravel/ideas#1406 to support PHP's OPcache preloading.\n\nCurrently, even with OPcache, every request still autoloads each class it uses. A minimal request does this for about 290 files, most of them the framework booting. Preloading declares those classes once, when PHP starts, so each request skips that work.\n\nThis PR adds `preload:cache`, which writes `bootstrap/cache/preload.php` with the vendor classes loaded while the application boots, and `preload:clear` to remove it. It is opt-in: the file does nothing until `opcache.preload` points at it in `php.ini`. For now these are standalone commands. Running them as part of `optimize` could follow in 14.x.\n\nMeasured on PHP 8.4 with opcache and cached config, routes and views:\n\n| | Before | After | Change |\n|---|---|---|---|\n| Minimal JSON request | 3.04ms | 2.69ms | −11% |\n| Minimal web request (session, cookies) | 4.00ms | 3.67ms | −8% |\n\nThat is a flat saving of roughly 350µs on every request, for about 9MB of OPcache memory.\n\nThe list is built without handling a request, so no application code runs when the file is generated. Including the classes only a real request loads measured closer to −17%, but I would rather start with the safe list.\n\n**Trade-offs**\nPHP-FPM has to be reloaded on every deployment, otherwise new application code runs against the old preloaded classes. Laravel Cloud does this automatically, and listing only vendor classes means a missed ",
+    "changed_files": 7,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "author_association": "CONTRIBUTOR",
+    "files": [
+     {
+      "filename": "src/Illuminate/Foundation/Application.php",
+      "additions": 10,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "src/Illuminate/Foundation/Console/PreloadCacheCommand.php",
+      "additions": 72,
+      "deletions": 0,
+      "status": "added"
+     },
+     {
+      "filename": "src/Illuminate/Foundation/Console/PreloadClearCommand.php",
+      "additions": 54,
+      "deletions": 0,
+      "status": "added"
+     },
+     {
+      "filename": "src/Illuminate/Foundation/Providers/ArtisanServiceProvider.php",
+      "additions": 4,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "tests/Console/Fixtures/command_signatures.php",
+      "additions": 6,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "tests/Foundation/FoundationApplicationTest.php",
+      "additions": 1,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "tests/Integration/Foundation/Console/PreloadCacheCommandTest.php",
+      "additions": 62,
+      "deletions": 0,
+      "status": "added"
+     }
+    ]
+   }
+  },
+  {
+   "source": "rails/rails#61323",
+   "merged": true,
+   "note": "NONE-association refactor (+191/-204) with a test file: no signals, heavy-deletions correctly silent",
+   "expectPresent": [],
+   "expectAbsent": [
+    "code-without-tests",
+    "heavy-deletions",
+    "large-diff",
+    "no-verification"
+   ],
+   "pr": {
+    "title": "Split up `AssociationScope#add_constraints`",
+    "body": "Follow-up to rails/rails#61314. `AssociationScope#add_constraints` tied the records to the owner, joined the chain, merged the scopes of its links with their joins and aliases, and added the type conditions, all in one method of 79 lines of code. The same questions were also answered in several places.\n\nThis is a refactoring: the SQL, the records, the errors and the number of queries stay the same.\n\n- `add_sti_type_condition` checks itself whether the class needs a type condition. Its four callers did so before.\n- The three subqueries for `limits_per_record` share the steps they repeated. The one for a source takes its scope from the code that `join_scope` uses, and the join of the chain takes its predicates from `join_correlation`.\n- `ReflectionProxy` is a `DelegateClass`, with defined methods instead of `method_missing`, as the shared steps call it more often.\n- `merge_scopes` merges the scopes, with one method for each decision about their joins.\n- The links go by their index in the chain, so the methods no longer look up which link they were given.\n\nThe longest method of the class goes from 79 lines of code to 38, and the class from 72 conditionals to 66. Two cases of joins nested under the join of the source get a test: names given as strings, and `left_joins`.\n\n### Before\n\n```mermaid\nflowchart LR\n  add[\"add_constraints<br>ties, joins, merges, picks aliases, adds types\"]\n  add --> refs[\"references_other_tables?\"]\n  add --> without[\"without_redundant_joins\"]\n  without -->",
+    "changed_files": 5,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "author_association": "NONE",
+    "files": [
+     {
+      "filename": "activerecord/lib/active_record/associations/association_scope.rb",
+      "additions": 150,
+      "deletions": 185,
+      "status": "modified"
+     },
+     {
+      "filename": "activerecord/lib/active_record/associations/disable_joins_association_scope.rb",
+      "additions": 1,
+      "deletions": 3,
+      "status": "modified"
+     },
+     {
+      "filename": "activerecord/lib/active_record/associations/preloader/association.rb",
+      "additions": 1,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "activerecord/lib/active_record/reflection.rb",
+      "additions": 23,
+      "deletions": 15,
+      "status": "modified"
+     },
+     {
+      "filename": "activerecord/test/cases/associations/eager_test.rb",
+      "additions": 16,
+      "deletions": 0,
+      "status": "modified"
+     }
+    ]
+   }
+  },
+  {
+   "source": "kubernetes/kubernetes#136246",
+   "merged": true,
+   "note": "vendor bump: go.work.sum is generated like go.sum (was counted as code -> code-without-tests warn)",
+   "expectPresent": [
+    "deps-changed",
+    "generated-heavy"
+   ],
+   "expectAbsent": [
+    "code-without-tests",
+    "large-diff",
+    "huge-diff"
+   ],
+   "pr": {
+    "title": "Update vendored dependencies: cadvisor, containerd, runtime-spec, selinux",
+    "body": "Update the following vendored dependencies:\r\n\r\n- github.com/google/cadvisor: v0.55.1 -> v0.56.0\r\n- github.com/containerd/containerd/api: v1.9.0 -> v1.10.0\r\n- github.com/opencontainers/runtime-spec: v1.2.1 -> v1.3.0\r\n- github.com/opencontainers/selinux: v1.13.0 -> v1.13.1\r\n\r\ncadvisor v0.56.0 changes:\r\n- Add s390x (IBM Z/mainframe) CPU topology support with NumBooks and NumDrawers fields in MachineInfo\r\n- Add new Prometheus metrics: machine_cpu_books and machine_cpu_drawers\r\n- Add standard deviation (Std) field to Percentiles for resource statistics\r\n- Add sysfs constants CPUBookID and CPUDrawerID for s390x topology detection\r\n\r\ncontainerd/api v1.10.0 changes:\r\n- Add ActiveMount message type for tracking mounts with timestamps\r\n- Add ActivationInfo message for mount management and lifecycle tracking\r\n\r\nruntime-spec v1.3.0 changes (from ChangeLog):\r\n- Add FreeBSD platform support with new Spec.FreeBSD field\r\n- Add netDevices object for moving network devices to container namespaces\r\n- Add memoryPolicy object for NUMA memory policy configuration\r\n- Add hwConfig object for VM-based containers (vcpus, memory, device-tree)\r\n- Add iomems for hardware I/O memory page access in VMs\r\n- Add intelRdt.schemata and intelRdt.enableMonitoring fields\r\n- Change LinuxPids.Limit to pointer type for optional handling\r\n- Clarify intelRdt configuration and pids cgroup settings\r\n\r\n<!--  Thanks for sending a pull request!  Here are some tips for you:\r\n\r\n1. If this is your first time, please read our c",
+    "changed_files": 16,
+    "user": {
+     "login": "contributor",
+     "type": "User"
+    },
+    "author_association": "MEMBER",
+    "files": [
+     {
+      "filename": "go.mod",
+      "additions": 4,
+      "deletions": 4,
+      "status": "modified"
+     },
+     {
+      "filename": "go.sum",
+      "additions": 13,
+      "deletions": 16,
+      "status": "modified"
+     },
+     {
+      "filename": "go.work.sum",
+      "additions": 2,
+      "deletions": 5,
+      "status": "modified"
+     },
+     {
+      "filename": "hack/unwanted-dependencies.json",
+      "additions": 0,
+      "deletions": 1,
+      "status": "modified"
+     },
+     {
+      "filename": "vendor/github.com/containerd/containerd/api/types/mount.pb.go",
+      "additions": 233,
+      "deletions": 19,
+      "status": "modified"
+     },
+     {
+      "filename": "vendor/github.com/containerd/containerd/api/types/mount.proto",
+      "additions": 22,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "vendor/github.com/google/cadvisor/info/v1/machine.go",
+      "additions": 8,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "vendor/github.com/google/cadvisor/info/v2/container.go",
+      "additions": 2,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "vendor/github.com/google/cadvisor/machine/info.go",
+      "additions": 2,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "vendor/github.com/google/cadvisor/machine/machine.go",
+      "additions": 40,
+      "deletions": 2,
+      "status": "modified"
+     },
+     {
+      "filename": "vendor/github.com/google/cadvisor/metrics/prometheus_machine.go",
+      "additions": 16,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "vendor/github.com/google/cadvisor/summary/percentiles.go",
+      "additions": 17,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "vendor/github.com/google/cadvisor/utils/sysfs/sysfs.go",
+      "additions": 6,
+      "deletions": 0,
+      "status": "modified"
+     },
+     {
+      "filename": "vendor/github.com/opencontainers/runtime-spec/specs-go/config.go",
+      "additions": 158,
+      "deletions": 8,
+      "status": "modified"
+     },
+     {
+      "filename": "vendor/github.com/opencontainers/runtime-spec/specs-go/version.go",
+      "additions": 2,
+      "deletions": 2,
+      "status": "modified"
+     },
+     {
+      "filename": "vendor/modules.txt",
+      "additions": 5,
+      "deletions": 5,
       "status": "modified"
      }
     ]
