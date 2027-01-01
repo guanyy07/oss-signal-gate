@@ -234,6 +234,13 @@ function parsePr(raw: string): PullRequestInput {
     const file = f as Record<string, unknown>;
     if (typeof file.filename !== "string" || file.filename === "")
       throw new InputError(`input files[${i}].filename must be a non-empty string.`);
+    if (file.status !== undefined && typeof file.status !== "string")
+      throw new InputError(`input files[${i}].status must be a string.`);
+    // previous_filename (rename source path) drives the both-ends
+    // path checks; a malformed value must not silently drop them.
+    if (file.previous_filename !== undefined &&
+        (typeof file.previous_filename !== "string" || file.previous_filename === ""))
+      throw new InputError(`input files[${i}].previous_filename must be a non-empty string.`);
     for (const key of ["additions", "deletions"] as const) {
       const v = file[key];
       if (v !== undefined && (typeof v !== "number" || !Number.isFinite(v) || v < 0))

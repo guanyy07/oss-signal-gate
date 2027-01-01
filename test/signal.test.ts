@@ -886,3 +886,123 @@ test(".gitattributes pattern semantics: basename, anchoring, classes, comments",
   });
   assert.ok(ci.includes("ci-workflow-changed"));
 });
+
+// --- renames judge both ends (previous_filename) ---------------------------
+// Path-identity signals must see the old path too: renaming a workflow
+// out of .github/workflows/ disables CI exactly like deleting it, and
+// used to produce no signal at all because only `filename` was checked.
+
+test("renaming a workflow out of its CI path fires ci-workflow-changed", () => {
+  const disabled = analyzePr({
+    title: "chore: tidy up the workflow files",
+    body: goodBody,
+    files: [{
+      filename: ".github/workflows/ci.yml.disabled",
+      previous_filename: ".github/workflows/ci.yml",
+      additions: 0, deletions: 0, status: "renamed",
+    }],
+  });
+  const ci = disabled.signals.find((s) => s.id === "ci-workflow-changed");
+  assert.equal(ci?.severity, "warn");
+  assert.match(ci?.detail ?? "", /ci\.yml → .*ci\.yml\.disabled/);
+  assert.match(ci?.detail ?? "", /stops running/);
+  assert.equal(disabled.attention, "medium");
+
+  // Same for the other CI shapes, and for a rename with edits.
+  assert.ok(ids({
+    title: "chore: retire the old pipeline definition",
+    body: goodBody,
+    files: [{
+      filename: "old/gitlab-ci.yml.bak", previous_filename: ".gitlab-ci.yml",
+      additions: 2, deletions: 2, status: "renamed",
+    }],
+  }).includes("ci-workflow-changed"));
+
+  // Renaming within the workflows dir is a CI change, but nothing was
+  // disabled, so the detail does not claim otherwise.
+  const within = analyzePr({
+    title: "ci: rename workflow to match its job",
+    body: goodBody,
+    files: [{
+      filename: ".github/workflows/test.yml",
+      previous_filename: ".github/workflows/ci.yml",
+      additions: 0, deletions: 0, status: "renamed",
+    }],
+  }).signals.find((s) => s.id === "ci-workflow-changed");
+  assert.ok(within);
+  assert.doesNotMatch(within.detail, /stops running/);
+});
+
+test("pure rename into/out of a dependency manifest fires deps-changed", () => {
+  for (const file of [
+    { filename: "package.json.bak", previous_filename: "package.json" },
+    { filename: "package.json", previous_filename: "draft-manifest.json" },
+    { filename: "go.mod.old", previous_filename: "go.mod" },
+  ]) {
+    const got = ids({
+      title: "chore: tidy the project root files",
+      body: goodBody,
+      files: [{ ...file, additions: 0, deletions: 0, status: "renamed" }],
+    });
+    assert.ok(got.includes("deps-changed"), JSON.stringify(file));
+  }
+  // Bot exemption still applies to manifest renames.
+  const bot = ids({
+    title: "chore(deps): rotate the manifest file",
+    body: goodBody,
+    user: { login: "dependabot[bot]", type: "Bot" },
+    files: [{
+      filename: "package.json.bak", previous_filename: "package.json",
+      additions: 0, deletions: 0, status: "renamed",
+    }],
+  });
+  assert.ok(!bot.includes("deps-changed"));
+});
+
+test("ordinary renames stay quiet; previous_filename only counts for renames", () => {
+  // A plain module move is still not review volume or a policy event.
+  assert.deepEqual(ids({
+    title: "refactor: move parser into the core package",
+    body: goodBody,
+    files: [{
+      filename: "src/core/parser.ts", previous_filename: "src/parser.ts",
+      additions: 0, deletions: 0, status: "renamed",
+    }],
+  }), []);
+  // A copy leaves the original in place: previous_filename on a copied
+  // (or modified) file is not a removal from the old path.
+  for (const status of ["copied", "modified", "added"]) {
+    assert.ok(!ids({
+      title: "docs: add a workflow example for contributors",
+      body: goodBody,
+      files: [{
+        filename: "docs/ci-example.yml",
+        previous_filename: ".github/workflows/ci.yml",
+        additions: 40, deletions: 0, status,
+      }],
+    }).includes("ci-workflow-changed"), status);
+  }
+  // Malformed previous_filename values are ignored, never a crash.
+  for (const previous_filename of ["", ".github/workflows/ci.yml.disabled", 42, null]) {
+    const got = ids({
+      title: "chore: tidy up the workflow files",
+      body: goodBody,
+      files: [{
+        filename: ".github/workflows/ci.yml.disabled",
+        previous_filename: previous_filename as never,
+        additions: 0, deletions: 0, status: "renamed",
+      }],
+    });
+    assert.ok(!got.includes("ci-workflow-changed"), JSON.stringify(previous_filename));
+  }
+  // ignorePaths still wins over both ends: archiving a workflow into
+  // an ignored tree is the maintainer's declared choice.
+  assert.deepEqual(ids({
+    title: "chore: archive the old workflow file",
+    body: goodBody,
+    files: [{
+      filename: "archive/ci.yml", previous_filename: ".github/workflows/ci.yml",
+      additions: 0, deletions: 0, status: "renamed",
+    }],
+  }, { ignorePaths: ["archive/**"] }), []);
+});

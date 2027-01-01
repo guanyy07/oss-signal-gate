@@ -158,6 +158,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Renames are judged on both paths (`previous_filename`, previously
+  ignored): path-identity signals — `ci-workflow-changed`,
+  `deps-changed`, `forbidden-paths`, `sensitive-paths`, and CODEOWNERS
+  owner review — now check the old path as well as the new one.
+  Renaming `.github/workflows/ci.yml` to `ci.yml.disabled` disables CI
+  exactly like deleting it, but produced no signal at all (low
+  attention, clean card); likewise moving a file out of a
+  forbidden/sensitive path escaped the constraint, moving it out of an
+  owned directory shed its CODEOWNERS, and a pure rename into/out of
+  a dependency manifest (`package.json` ↔ `package.json.bak`) was
+  invisible. Details now show renames as `old → new`; CODEOWNERS lists
+  both ends' owners with the file counted once. A copy
+  (`status: "copied"`) is not a removal from the old path and does not
+  fire, ordinary module moves stay quiet, and `ignorePaths` still wins
+  over both ends. Volume signals are unchanged: a pure rename reports
+  no line count, so `tests-removed` still cannot apply its line
+  threshold to a test file renamed out of the test path (known
+  limitation; `code-without-tests` still fires when code changed
+  alongside). The CLI rejects a malformed `previous_filename`/`status`
+  instead of silently dropping the old-path checks.
 - Prose documentation with a test-shaped path (`docs/parser.test.md`,
   `test/README.md`) is categorized as docs, not tests: it no longer
   suppresses `code-without-tests` (or the verification check) for a code

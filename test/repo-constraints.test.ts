@@ -377,3 +377,79 @@ repo_constraints:
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /repo-relative/);
 });
+
+// ------------------------------------------------------- renames: both ends
+// Moving a file OUT of a forbidden/sensitive/owned path touches that
+// path just as deleting it would; only the new path used to be checked,
+// so a rename to a clean path escaped every constraint.
+
+test("repo constraints: renaming out of a forbidden/sensitive path still fires", () => {
+  const movedOut = pr([{
+    filename: "src/parser.js", previous_filename: "vendor/parser.js",
+    additions: 0, deletions: 0, status: "renamed",
+  }]);
+  const forbidden = sig(movedOut, constraints, "forbidden-paths");
+  assert.equal(forbidden?.severity, "alert");
+  assert.match(forbidden?.detail ?? "", /vendor\/parser\.js → src\/parser\.js/);
+  assert.equal(analyzePr(movedOut, constraints).stats.repoConstraints?.forbiddenFiles, 1);
+
+  const authMoved = pr([{
+    filename: "src/login.ts", previous_filename: "src/auth/login.ts",
+    additions: 0, deletions: 0, status: "renamed",
+  }]);
+  assert.equal(sig(authMoved, constraints, "sensitive-paths")?.severity, "warn");
+  assert.equal(analyzePr(authMoved, constraints).stats.repoConstraints?.sensitiveFiles, 1);
+
+  // A rename hitting two forbidden patterns (one per end) is one file,
+  // reported once — not double-counted in the stats.
+  const bothEnds = pr([{
+    filename: "key.pem", previous_filename: "vendor/key.txt",
+    additions: 0, deletions: 0, status: "renamed",
+  }]);
+  assert.equal(analyzePr(bothEnds, constraints).stats.repoConstraints?.forbiddenFiles, 1);
+  assert.match(sig(bothEnds, constraints, "forbidden-paths")?.detail ?? "",
+    /1 file\(s\) match forbidden/);
+
+  // A copy out of vendor/ leaves the original in place: no hit.
+  const copied = pr([{
+    filename: "src/parser.js", previous_filename: "vendor/parser.js",
+    additions: 100, deletions: 0, status: "copied",
+  }]);
+  assert.ok(!ids(copied, constraints).includes("forbidden-paths"));
+});
+
+test("codeowners: a rename needs review from both the old and new owners", () => {
+  const owners = "/src/ @core-team\n/src/auth/ @auth-team\n";
+  const moved = pr([{
+    filename: "src/login.ts", previous_filename: "src/auth/login.ts",
+    additions: 0, deletions: 0, status: "renamed",
+  }], { codeowners: owners });
+  const got = analyzePr(moved, constraints);
+  const review = got.signals.find((s) => s.id === "codeowners-review");
+  assert.match(review?.detail ?? "", /@auth-team/);
+  assert.match(review?.detail ?? "", /@core-team/);
+  // One file, listed under both owner groups, counted once.
+  assert.equal(got.stats.repoConstraints?.codeownersFiles, 1);
+  assert.deepEqual(got.stats.repoConstraints?.codeownersOwners,
+    ["@auth-team", "@core-team"]);
+
+  // Same owners on both ends: listed once, not duplicated.
+  const within = pr([{
+    filename: "src/auth/session.ts", previous_filename: "src/auth/login.ts",
+    additions: 0, deletions: 0, status: "renamed",
+  }], { codeowners: owners });
+  const withinGot = analyzePr(within, constraints);
+  assert.equal(withinGot.stats.repoConstraints?.codeownersFiles, 1);
+  assert.deepEqual(withinGot.stats.repoConstraints?.codeownersOwners, ["@auth-team"]);
+  const detail = withinGot.signals.find((s) => s.id === "codeowners-review")?.detail ?? "";
+  assert.equal(detail.split("src/auth/login.ts → src/auth/session.ts").length - 1, 1);
+
+  // Renaming into an un-owned path does not shed the old owners.
+  const shed = pr([{
+    filename: "misc/login.ts", previous_filename: "src/auth/login.ts",
+    additions: 0, deletions: 0, status: "renamed",
+  }], { codeowners: owners });
+  assert.deepEqual(
+    analyzePr(shed, constraints).stats.repoConstraints?.codeownersOwners,
+    ["@auth-team"]);
+});

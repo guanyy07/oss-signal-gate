@@ -226,7 +226,7 @@ Semantics, exactly:
 | `large-diff` | ⚠️ warn | Counted files/lines exceed the `large` threshold (default >20 files or >800 lines). |
 | `code-without-tests` | ⚠️ warn | ≥1 surviving code file changed (pure deletions don't count), no test file touched. Docs/legal/deps/infra/type-declaration/config files don't count as code. Skipped when `requireTests: false`. |
 | `empty-description` | ⚠️ warn / ℹ️ info | Body shorter than `minBodyLength` (default 20) after stripping HTML comments, headings, and empty checkboxes. Downgraded to info when the title is specific and an issue is linked (a refs-only body is thin, not empty), for first-time contributors, and on docs-only PRs (the diff and title carry the context). |
-| `ci-workflow-changed` | ⚠️ warn | `.github/workflows/**`, `.github/actions/**`, `.gitlab-ci.yml`, `.circleci/**`, `azure-pipelines.yml`, `Jenkinsfile`, or `.travis.yml` changed. |
+| `ci-workflow-changed` | ⚠️ warn | `.github/workflows/**`, `.github/actions/**`, `.gitlab-ci.yml`, `.circleci/**`, `azure-pipelines.yml`, `Jenkinsfile`, or `.travis.yml` changed — including a workflow renamed *out* of its CI path (`ci.yml` → `ci.yml.disabled` disables it like deleting it; renames are judged on both paths via `previous_filename`). |
 | `files-truncated` | ⚠️ warn | PR's `changed_files` exceeds the listed files (GitHub caps the files API at 3,000), so size signals are a lower bound. |
 | `binary-files` | ℹ️ info / ⚠️ warn | Binary-extension files changed. Info for media/docs assets and executables under test/fixture paths; warn for shipped executables/archives (`.exe`, `.dll`, `.so`, `.zip`, `.wasm`, …). |
 | `vague-title` | ℹ️ info | Title is only generic words ("update stuff") or shorter than `minTitleLength` (default 10) after stripping a conventional-commit prefix. `Fix #123` and version bumps are exempt. |
@@ -237,13 +237,13 @@ Semantics, exactly:
 | `no-verification` | ℹ️ info | Description never mentions testing/verification/repro (incl. 测试/验证） **and** no test file was touched. A bare "screenshot" claim doesn't count — actual image markup does. Skipped for docs-only/CI-only PRs. |
 | `no-linked-issue` | ℹ️ info | No `#123`, issue URL, fixes/closes/resolves/refs reference, or external-tracker link in the **title or** description (Django-style `Refs #33718 -- …` counts). Skipped for docs-only/CI-only PRs. |
 | `docs-only-fix` | ℹ️ info | Only documentation changed but the title says "fix". Often legitimate. |
-| `forbidden-paths` | 🚨 alert | A file matches `repoConstraints.forbiddenPaths` (opt-in). Names the pattern and files. |
-| `sensitive-paths` | ⚠️ warn | A file matches `repoConstraints.sensitivePaths` (opt-in): designated reviewers should look. Does not claim review happened. |
-| `codeowners-review` | ℹ️ info / ⚠️ warn | `repoConstraints.codeowners: true` and touched files have owners per the base-branch CODEOWNERS (info, owners listed); warn when the file is missing or invalid, so the check visibly did not run. Never claims review happened. |
+| `forbidden-paths` | 🚨 alert | A file matches `repoConstraints.forbiddenPaths` (opt-in), on either end of a rename. Names the pattern and files. |
+| `sensitive-paths` | ⚠️ warn | A file matches `repoConstraints.sensitivePaths` (opt-in), on either end of a rename: designated reviewers should look. Does not claim review happened. |
+| `codeowners-review` | ℹ️ info / ⚠️ warn | `repoConstraints.codeowners: true` and touched files have owners per the base-branch CODEOWNERS (info, owners listed; a rename lists both the old and new path's owners); warn when the file is missing or invalid, so the check visibly did not run. Never claims review happened. |
 | `first-pr` | ℹ️ info | Opt-in contributor history shows this is the author's first PR in this repository. Context for a welcoming review — being new is not a negative signal, and it never raises attention. |
 | `first-pr-large-diff` | ℹ️ info | Opt-in contributor history shows no merged PRs here before this one, and the diff is already over the large-diff bar. Info only: the size signal carries the severity and applies to everyone equally; history changes the suggested response (guide / help split), not the bar. |
 | `contributor-history-unavailable` | ⚠️ warn | `contributorHistory.enabled: true` but no history data was supplied/fetched, so the history check visibly did not run. Never a silent pass. |
-| `deps-changed` | ℹ️ info | Dependency manifest changed (`package.json`, `go.mod`, `Gemfile`, `requirements*.txt`, …) by a human. New dependencies are a supply-chain surface; routine bot bumps are exempt. |
+| `deps-changed` | ℹ️ info | Dependency manifest changed (`package.json`, `go.mod`, `Gemfile`, `requirements*.txt`, …) by a human, including a pure rename into or out of a manifest path. New dependencies are a supply-chain surface; routine bot bumps are exempt. |
 
 Notes:
 
@@ -254,9 +254,15 @@ Notes:
   code generated; `-linguist-generated` overrides the built-in heuristic,
   and CI/binary signals still see every file),
   pure renames (`status: "renamed"` with zero line changes — a 60-file
-  directory move is not a huge diff; renames with edits still count, and
-  renaming a file into `.github/workflows/` still fires
-  `ci-workflow-changed`), and anything matching your `ignorePaths`.
+  directory move is not a huge diff; renames with edits still count),
+  and anything matching your `ignorePaths`. Path-identity signals
+  (`ci-workflow-changed`, `deps-changed`, repo constraints, CODEOWNERS)
+  judge both ends of a rename via `previous_filename`: renaming a
+  workflow out of `.github/workflows/` disables it like deleting it,
+  and moving a file out of a forbidden/sensitive/owned path does not
+  escape the check. Volume signals judge the new path only — a pure
+  rename reports no line count, so `tests-removed` cannot apply its
+  line threshold to a test file renamed out of the test path.
 - When nothing is counted (lockfile/generated/pure-rename-only PR), the
   description/verification/issue signals stay silent: there is no
   reviewable change to describe.
@@ -411,7 +417,7 @@ Semantics, exactly:
 
 | Question | Answer |
 |---|---|
-| Which files are checked? | Every visible file, not just counted ones: generated/lock files, pure renames (including renaming *into* a forbidden path), and deletions all count, because the constraint is about the path, not review volume. `ignorePaths` still removes a file from every signal, constraints included — so do not ignore a path you also forbid. |
+| Which files are checked? | Every visible file, not just counted ones: generated/lock files, pure renames (judged on both the old and new path, so renaming *out of* a forbidden path counts just like renaming into one), and deletions all count, because the constraint is about the path, not review volume. `ignorePaths` still removes a file from every signal, constraints included — so do not ignore a path you also forbid. |
 | Pattern dialect | The config glob dialect above, with the same strict validation as per-path rules (repo-relative, no `!`/`[...]`/`{a,b}`/`***`/`..`, duplicates within one list are errors; the same pattern in both lists is deliberate overlap). `vendor/` is shorthand for `vendor/**` and is anchored at the root — use `**/vendor/**` for any depth; a slash-free pattern like `*.pem` matches the basename at any depth. A file matching several patterns in one list is reported under the first; a file can be forbidden, sensitive, and owned at once, and each signal fires. |
 | Severities / newcomers / bots | `forbidden-paths` alert, `sensitive-paths` warn, `codeowners-review` info. These are risk/policy signals: newcomer-friendly softening never applies and bot PRs are not exempt. Each can be turned off via `disableSignals`. |
 | Where does CODEOWNERS come from? | The PR **base branch**, never the head, in GitHub's own search order: `.github/CODEOWNERS`, then `CODEOWNERS`, then `docs/CODEOWNERS` (first found wins). The CLI takes `--codeowners <path>`; library input is the `codeowners` text field. Checking is opt-in (`codeowners: true`): with it off, a CODEOWNERS file changes nothing. |

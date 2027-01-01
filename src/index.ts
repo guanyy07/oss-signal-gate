@@ -17,6 +17,18 @@ export interface PrFile {
   additions: number;
   deletions: number;
   status?: string;
+  /**
+   * GitHub API field: the path before a rename (`status: "renamed"`).
+   * Path-identity signals (CI, dependency manifests, repo constraints,
+   * CODEOWNERS) judge BOTH ends of a rename: renaming
+   * `.github/workflows/ci.yml` to `ci.yml.disabled` disables CI exactly
+   * like deleting it, and moving a file out of a forbidden/sensitive/
+   * owned path must not escape the check that deleting it would trip.
+   * Volume signals still judge the new path only (a pure rename reports
+   * no line count, so e.g. `tests-removed` cannot honestly apply its
+   * line threshold to a renamed-away test file).
+   */
+  previous_filename?: string;
 }
 
 export interface PullRequestInput {
@@ -144,8 +156,9 @@ export interface PathThresholdRule {
  * off-limits or sensitive, plus optional CODEOWNERS owner-review
  * routing. Patterns use the same glob dialect and validation as
  * per-path rules. Unlike counted-file signals, constraints see every
- * visible file — generated, pure-rename, and deleted files included —
- * because the constraint is about the path, not review volume
+ * visible file — generated, pure-rename, and deleted files included,
+ * and a rename is judged on both its old and new path — because the
+ * constraint is about the path, not review volume
  * (`ignorePaths` still removes a file from every signal, constraints
  * included). These are risk/policy signals: newcomer-friendly softening
  * and the bot exemption never apply.
@@ -1324,8 +1337,30 @@ function ruleSpecificity(pattern: string): [number, number, number] {
   return [literalPrefix, literalChars, -wildcards];
 }
 
+/**
+ * The old path of a rename, when the input actually describes one.
+ * GitHub sets `previous_filename` only for renamed files; a stray value
+ * on an added/modified/copied file is not a removal from the old path
+ * (a copy leaves the original in place), so it is ignored there. A
+ * missing status with a previous path is taken at face value (library
+ * callers may omit status). Malformed values (non-string, empty, same
+ * as the new path) mean "no rename", never a crash.
+ */
+function previousFilename(f: PrFile): string | undefined {
+  if (f.status !== undefined && f.status !== "renamed") return undefined;
+  const prev = f.previous_filename;
+  return typeof prev === "string" && prev !== "" && prev !== f.filename
+    ? prev
+    : undefined;
+}
+
 function listFiles(files: PrFile[], max = 5): string {
-  const names = files.slice(0, max).map((f) => `\`${sanitizeInline(f.filename)}\``);
+  const names = files.slice(0, max).map((f) => {
+    const prev = previousFilename(f);
+    return prev
+      ? `\`${sanitizeInline(prev)} → ${sanitizeInline(f.filename)}\``
+      : `\`${sanitizeInline(f.filename)}\``;
+  });
   const extra = files.length > max ? ` and ${files.length - max} more` : "";
   return names.join(", ") + extra;
 }
@@ -1564,8 +1599,8 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
 
   // Repo constraints. Deliberately judged on `visible` (every file
   // except ignorePaths), not `counted`: a forbidden path is forbidden
-  // whether the change is generated, a pure rename into it, or a
-  // deletion, and owner review applies to those too. Risk/policy
+  // whether the change is generated, a pure rename into or out of it,
+  // or a deletion, and owner review applies to those too. Risk/policy
   // signals: newcomer-friendly softening and the bot exemption do not
   // apply. A file matching several patterns in one list is reported
   // under the first matching pattern; lists overlap freely (a file can
@@ -1580,8 +1615,16 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
       const matchers = patterns.map(compileGlob);
       const groups = patterns.map((pattern) => ({ pattern, files: [] as PrFile[] }));
       for (const file of visible) {
-        const path = normalizePathForMatch(file.filename);
-        const idx = matchers.findIndex((m) => m(path));
+        // Both ends of a rename: moving a file OUT of a forbidden or
+        // sensitive path touches that path just as deleting it would,
+        // and must not escape the check by landing somewhere clean.
+        // A file hitting several patterns is reported once, under the
+        // first pattern matching either end.
+        const prev = previousFilename(file);
+        const paths = prev
+          ? [normalizePathForMatch(file.filename), normalizePathForMatch(prev)]
+          : [normalizePathForMatch(file.filename)];
+        const idx = matchers.findIndex((m) => paths.some((p) => m(p)));
         if (idx !== -1) groups[idx].files.push(file);
       }
       return groups.filter((g) => g.files.length > 0);
@@ -1598,8 +1641,9 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
         title: "Forbidden paths touched",
         detail: `${forbiddenCount} file(s) match forbidden path(s) from the base-branch ` +
           `config (repoConstraints.forbiddenPaths) — ${describeGroups(forbiddenGroups)}. ` +
-          `These paths are declared off-limits (generated, renamed, and deleted files ` +
-          `count too); confirming this change is intended and by someone allowed to make it.`,
+          `These paths are declared off-limits (generated and deleted files count too, ` +
+          `and a rename is judged on both its old and new path); confirming this change ` +
+          `is intended and by someone allowed to make it.`,
       });
 
     const sensitiveGroups = groupByPattern(rc.sensitivePaths);
@@ -1651,16 +1695,31 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
           });
         } else {
           const byOwners = new Map<string, { owners: string[]; files: PrFile[] }>();
+          const ownedFiles = new Set<PrFile>();
           for (const file of visible) {
-            const owners = codeownersFor(file.filename, parsed.rules);
-            if (!owners || owners.length === 0) continue;
-            const key = owners.join("\0");
-            const group = byOwners.get(key) ?? { owners, files: [] };
-            group.files.push(file);
-            byOwners.set(key, group);
+            // Both ends of a rename: the old path's owners lose a file
+            // and the new path's owners gain one, so both should
+            // review — moving a file out of an owned directory must
+            // not shed its owners. An un-owned end (bare pattern or
+            // no rule) contributes nobody. The file itself is counted
+            // once in the stats however many owner groups list it.
+            const prev = previousFilename(file);
+            const ends = prev ? [prev, file.filename] : [file.filename];
+            const seenKeys = new Set<string>();
+            for (const path of ends) {
+              const owners = codeownersFor(path, parsed.rules);
+              if (!owners || owners.length === 0) continue;
+              const key = owners.join("\0");
+              if (seenKeys.has(key)) continue;
+              seenKeys.add(key);
+              const group = byOwners.get(key) ?? { owners, files: [] };
+              group.files.push(file);
+              byOwners.set(key, group);
+              ownedFiles.add(file);
+            }
           }
           const groups = [...byOwners.values()];
-          const ownedCount = groups.reduce((s, g) => s + g.files.length, 0);
+          const ownedCount = ownedFiles.size;
           repoConstraintStats.codeownersFiles = ownedCount;
           const seenOwners = new Set<string>();
           for (const g of groups)
@@ -1797,14 +1856,28 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
       detail: `All ${counted.length} counted file(s) are tests/fixtures. Usually a quick review — just confirming no production change was intended.`,
     });
 
-  const ciFiles = visible.filter((f) => isCiFile(f.filename));
-  if (ciFiles.length > 0)
+  // Both ends of a rename: renaming a workflow out of its CI path
+  // (ci.yml -> ci.yml.disabled) disables it exactly like deleting it,
+  // and previously produced no signal at all.
+  const ciFiles = visible.filter((f) => {
+    const prev = previousFilename(f);
+    return isCiFile(f.filename) || (prev !== undefined && isCiFile(prev));
+  });
+  if (ciFiles.length > 0) {
+    const renamedAway = ciFiles.some((f) => {
+      const prev = previousFilename(f);
+      return prev !== undefined && isCiFile(prev) && !isCiFile(f.filename);
+    });
     push({
       id: "ci-workflow-changed",
       severity: "warn",
       title: "CI/workflow files changed",
-      detail: `${ciFiles.length} CI file(s) changed: ${listFiles(ciFiles)}. Workflow changes can alter what runs on every PR — worth a deliberate look.`,
+      detail: `${ciFiles.length} CI file(s) changed: ${listFiles(ciFiles)}. Workflow changes can alter what runs on every PR — worth a deliberate look.` +
+        (renamedAway
+          ? " A workflow renamed out of its CI path stops running, just as if it were deleted."
+          : ""),
     });
+  }
 
   const binaryFiles = visible.filter((f) => isBinaryFile(f.filename));
   if (binaryFiles.length > 0) {
@@ -1822,7 +1895,17 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
   }
 
   const bot = isBot(pr);
-  const depsFiles = counted.filter((f) => categoryOf.get(f) === "deps");
+  // Dependency manifests are a path-identity signal like CI: a pure
+  // rename into or out of a manifest path (package.json ->
+  // package.json.bak, or an unreviewed file renamed into place) is a
+  // manifest change even though it carries no line changes, so pure
+  // renames are included here while generated files stay excluded.
+  const depsFiles = visible.filter((f) => {
+    if (isGen(f)) return false;
+    if (categorize(f.filename) === "deps") return true;
+    const prev = previousFilename(f);
+    return prev !== undefined && categorize(prev) === "deps";
+  });
   if (!bot && depsFiles.length > 0)
     push({
       id: "deps-changed",

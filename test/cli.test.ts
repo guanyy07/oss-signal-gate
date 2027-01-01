@@ -147,3 +147,34 @@ test("CLI: --gitattributes marks linguist-generated paths as generated", () => {
   // Missing attributes file is a usage error, not silently ignored.
   assert.equal(run([pr, "--gitattributes", join(dir, "nope")]).status, 2);
 });
+
+test("CLI: previous_filename drives rename checks; malformed values are errors", () => {
+  const renamed = writeJson("renamed-ci.json", {
+    title: "chore: tidy up the workflow files",
+    body: "Fixes #12. Verified with npm test.",
+    files: [{
+      filename: ".github/workflows/ci.yml.disabled",
+      previous_filename: ".github/workflows/ci.yml",
+      additions: 0, deletions: 0, status: "renamed",
+    }],
+  });
+  const r = run([renamed, "--no-config"]);
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /CI\/workflow files changed/);
+  assert.match(r.stdout, /ci\.yml → .*ci\.yml\.disabled/);
+
+  for (const bad of [42, "", null]) {
+    const input = writeJson("bad-prev.json", {
+      title: "chore: tidy up the workflow files",
+      body: "Fixes #12. Verified with npm test.",
+      files: [{
+        filename: ".github/workflows/ci.yml.disabled",
+        previous_filename: bad,
+        additions: 0, deletions: 0, status: "renamed",
+      }],
+    });
+    const badRun = run([input, "--no-config"]);
+    assert.equal(badRun.status, 2, JSON.stringify(bad));
+    assert.match(badRun.stderr, /previous_filename must be a non-empty string/);
+  }
+});
