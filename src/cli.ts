@@ -23,7 +23,11 @@ Input:
   A JSON file (or "-" for stdin) shaped like the GitHub API:
   { "title": "...", "body": "...", "files": [
       { "filename": "src/a.ts", "additions": 10, "deletions": 2 } ] }
-  Extra GitHub fields are ignored. "body" may be null.
+  Extra GitHub fields are ignored. "body" may be null. With
+  contributor_history enabled in config, an optional "contributorHistory"
+  object ({ "priorPrs": 0, "priorMergedPrs": 0, "firstPr": true,
+  "accountAgeDays": 365 }) adds first-PR context; being new is context,
+  never a negative signal by itself.
 
 Options:
   --format md|json       Output format (default: md; "markdown" also works)
@@ -58,6 +62,8 @@ Config (rules externalized in your repo):
       forbidden_paths: ["vendor/**", "*.pem"]
       sensitive_paths: ["src/auth/**"]
       codeowners: true         # report CODEOWNERS owners for touched paths
+    contributor_history:       # opt-in first-PR context (info only)
+      enabled: true            # needs contributorHistory data in the input
     disable_signals: [no-linked-issue]
     require_tests: true
     newcomer_friendly: true
@@ -163,6 +169,21 @@ function parsePr(raw: string): PullRequestInput {
   if (pr.codeowners !== undefined && pr.codeowners !== null &&
       typeof pr.codeowners !== "string")
     fail('input "codeowners" must be a string or null.');
+  if (pr.contributorHistory !== undefined && pr.contributorHistory !== null) {
+    const h = pr.contributorHistory;
+    if (typeof h !== "object" || Array.isArray(h))
+      fail('input "contributorHistory" must be an object or null.');
+    const history = h as Record<string, unknown>;
+    for (const key of ["priorPrs", "priorMergedPrs", "accountAgeDays"] as const) {
+      const v = history[key];
+      if (v !== undefined &&
+          (typeof v !== "number" || !Number.isFinite(v) || v < 0 ||
+           !Number.isInteger(v)))
+        fail(`input contributorHistory.${key} must be a non-negative integer.`);
+    }
+    if (history.firstPr !== undefined && typeof history.firstPr !== "boolean")
+      fail('input contributorHistory.firstPr must be true or false.');
+  }
   if (!Array.isArray(pr.files)) fail('input "files" must be an array.');
   for (const [i, f] of pr.files.entries()) {
     if (typeof f !== "object" || f === null) fail(`input files[${i}] must be an object.`);

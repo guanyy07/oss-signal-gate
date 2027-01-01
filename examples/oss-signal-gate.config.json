@@ -30,6 +30,9 @@
     ],
     "codeowners": true
   },
+  "contributorHistory": {
+    "enabled": true
+  },
   "pathThresholds": [
     {
       "pattern": "docs/**",

@@ -45,6 +45,33 @@ export interface PullRequestInput {
    * An empty string is a present-but-empty file (owns nothing).
    */
   codeowners?: string | null;
+  /**
+   * Contributor history in THIS repository, supplied by the caller (the
+   * Action fetches it from the Search API when its `contributor-history`
+   * input is on; CLI/library callers put it in the PR JSON). Only
+   * consulted when `contributorHistory.enabled` is true in config;
+   * supplied-but-disabled changes nothing, and enabled-but-absent warns
+   * instead of silently passing (same contract as CODEOWNERS).
+   */
+  contributorHistory?: ContributorHistory | null;
+}
+
+/**
+ * What the author has done in this repository before this PR. Every
+ * field is optional; supply what you know. Counts are authoritative
+ * when present (`firstPr` is only a fallback for callers who know the
+ * flag but not the counts), and unknown stays unknown — signal-gate
+ * never guesses a track record it was not given.
+ */
+export interface ContributorHistory {
+  /** PRs the author opened in this repository before this one. */
+  priorPrs?: number;
+  /** Of those, how many were merged. */
+  priorMergedPrs?: number;
+  /** True when this is the author's first PR here (counts unknown). */
+  firstPr?: boolean;
+  /** Age of the author's GitHub account in days, at PR creation. */
+  accountAgeDays?: number;
 }
 
 export type SignalSeverity = "info" | "warn" | "alert";
@@ -75,6 +102,9 @@ export const SIGNAL_IDS = [
   "forbidden-paths",
   "sensitive-paths",
   "codeowners-review",
+  "first-pr",
+  "first-pr-large-diff",
+  "contributor-history-unavailable",
 ] as const;
 export type SignalId = (typeof SIGNAL_IDS)[number];
 
@@ -130,6 +160,23 @@ export interface RepoConstraints {
   codeowners: boolean;
 }
 
+/**
+ * Contributor-history signals (opt-in, default off). The stance, by
+ * design: being new is NOT a negative signal. History only adds
+ * context (`first-pr`, info) and one combination signal
+ * (`first-pr-large-diff`, info) when a large diff arrives with no
+ * merged-PR track record here — it changes the suggested response
+ * (guide, offer to help split), never the bar: size and risk signals
+ * judge everyone identically, and history never raises severity or
+ * attention on its own. Bot PRs and insider associations
+ * (OWNER/MEMBER/COLLABORATOR) are exempt. Enabled but no history data
+ * supplied warns (`contributor-history-unavailable`), never silently
+ * passes.
+ */
+export interface ContributorHistoryConfig {
+  enabled: boolean;
+}
+
 export interface SignalGateConfig {
   thresholds: {
     large: Threshold;
@@ -151,6 +198,8 @@ export interface SignalGateConfig {
   pathThresholds: PathThresholdRule[];
   /** Repo constraints (default none/off; empty = exactly the old behaviour). */
   repoConstraints: RepoConstraints;
+  /** Contributor-history signals (default off; off = exactly the old behaviour). */
+  contributorHistory: ContributorHistoryConfig;
   disableSignals: SignalId[];
   /**
    * Global default for code-without-tests; a per-path rule may override
@@ -181,6 +230,7 @@ export const DEFAULT_CONFIG: SignalGateConfig = {
   ignorePaths: [],
   pathThresholds: [],
   repoConstraints: { forbiddenPaths: [], sensitivePaths: [], codeowners: false },
+  contributorHistory: { enabled: false },
   disableSignals: [],
   requireTests: true,
   minTitleLength: 10,
@@ -195,6 +245,7 @@ const CONFIG_KEYS = new Set([
   "ignorePaths",
   "pathThresholds",
   "repoConstraints",
+  "contributorHistory",
   "disableSignals",
   "requireTests",
   "minTitleLength",
@@ -444,6 +495,30 @@ function resolveRepoConstraints(input: unknown): RepoConstraints {
 }
 
 /**
+ * Parse `contributorHistory` strictly, like the rest of the config:
+ * unknown fields (including the refused auto-close/comment/LLM keys)
+ * and a non-boolean `enabled` are errors, never silently ignored — a
+ * typo must not quietly turn history signals on or off.
+ */
+function resolveContributorHistory(input: unknown): ContributorHistoryConfig {
+  if (!isRecord(input))
+    throw new ConfigError(
+      '"contributorHistory" must be an object like { "enabled": true }.');
+  for (const key of Object.keys(input)) {
+    const forbidden = FORBIDDEN_KEYS.get(key);
+    if (forbidden)
+      throw new ConfigError(`Config key "contributorHistory.${key}" is not supported: ${forbidden}. This is a hard design rule, not a setting.`);
+    if (key !== "enabled")
+      throw new ConfigError(
+        `Unknown contributorHistory key "${key}". The only key is "enabled" ` +
+        `(individual history signals can be turned off via "disableSignals").`);
+  }
+  if (input.enabled !== undefined && typeof input.enabled !== "boolean")
+    throw new ConfigError('"contributorHistory.enabled" must be true or false.');
+  return { enabled: input.enabled === true };
+}
+
+/**
  * Merge a partial user config over the defaults, validating strictly.
  * Unknown keys and unknown signal ids are errors, never silently ignored:
  * a typo like "disabelSignals" must not leave a noisy signal running.
@@ -529,6 +604,8 @@ export function resolveConfig(input?: unknown): SignalGateConfig {
     cfg.pathThresholds = resolvePathThresholds(input.pathThresholds, cfg);
   if (input.repoConstraints !== undefined)
     cfg.repoConstraints = resolveRepoConstraints(input.repoConstraints);
+  if (input.contributorHistory !== undefined)
+    cfg.contributorHistory = resolveContributorHistory(input.contributorHistory);
 
   return cfg;
 }
@@ -538,6 +615,7 @@ const YAML_KEY_ALIASES: Record<string, string> = {
   ignore_paths: "ignorePaths",
   path_thresholds: "pathThresholds",
   repo_constraints: "repoConstraints",
+  contributor_history: "contributorHistory",
   forbidden_paths: "forbiddenPaths",
   sensitive_paths: "sensitivePaths",
   disable_signals: "disableSignals",
@@ -660,6 +738,22 @@ export interface RepoConstraintStats {
   codeownersInvalidLines?: number[];
 }
 
+/**
+ * Contributor-history accounting, present only when history signals are
+ * enabled. Fields mirror the normalized input (counts clamped/floored,
+ * merged never above prior, first-PR derived from counts when present);
+ * absent fields were not supplied and were not guessed.
+ */
+export interface ContributorHistoryStats {
+  priorPrs?: number;
+  priorMergedPrs?: number;
+  /** Derived first-PR state; absent only when `missing` is true. */
+  firstPr?: boolean;
+  accountAgeDays?: number;
+  /** True when history was enabled but no usable history data was supplied. */
+  missing?: boolean;
+}
+
 export interface Analysis {
   signals: Signal[];
   attention: "low" | "medium" | "high";
@@ -689,6 +783,11 @@ export interface Analysis {
      * default output unchanged.
      */
     repoConstraints?: RepoConstraintStats;
+    /**
+     * Present only when `contributorHistory.enabled` is true, keeping
+     * the default output unchanged.
+     */
+    contributorHistory?: ContributorHistoryStats;
   };
 }
 
@@ -1115,6 +1214,49 @@ function isBot(pr: PullRequestInput): boolean {
     KNOWN_BOT_LOGINS.has(login);
 }
 
+interface NormalizedHistory {
+  priorPrs?: number;
+  priorMergedPrs?: number;
+  firstPr: boolean;
+  accountAgeDays?: number;
+}
+
+/**
+ * Normalize caller-supplied contributor history, or return undefined
+ * when nothing usable was supplied (not an object, or none of
+ * priorPrs / priorMergedPrs / firstPr present and valid — account age
+ * alone cannot say whether this is a first PR). Library callers can
+ * pass NaN/negatives/floats: counts are floored and clamped at zero,
+ * merged is clamped to prior, and a first PR necessarily has zero
+ * merged. Counts win over the `firstPr` flag when both are given.
+ * What was not supplied stays undefined: no track record is guessed.
+ */
+function normalizeContributorHistory(
+  raw: ContributorHistory | null | undefined,
+): NormalizedHistory | undefined {
+  if (!isRecord(raw)) return undefined;
+  const count = (v: unknown): number | undefined =>
+    typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : undefined;
+  const priorPrs = count(raw.priorPrs);
+  let priorMergedPrs = count(raw.priorMergedPrs);
+  const accountAgeDays = count(raw.accountAgeDays);
+  if (priorPrs === undefined && priorMergedPrs === undefined &&
+      typeof raw.firstPr !== "boolean")
+    return undefined;
+  // A merged PR on record also disproves a stray firstPr flag.
+  const firstPr = (priorPrs !== undefined ? priorPrs === 0 : raw.firstPr === true) &&
+    !(priorMergedPrs !== undefined && priorMergedPrs > 0);
+  if (priorPrs !== undefined && priorMergedPrs !== undefined)
+    priorMergedPrs = Math.min(priorMergedPrs, priorPrs);
+  if (firstPr) priorMergedPrs = 0;
+  return {
+    ...(priorPrs !== undefined ? { priorPrs } : {}),
+    ...(priorMergedPrs !== undefined ? { priorMergedPrs } : {}),
+    firstPr,
+    ...(accountAgeDays !== undefined ? { accountAgeDays } : {}),
+  };
+}
+
 /** Titles/filenames are attacker-controlled text rendered into Markdown. */
 function sanitizeInline(text: string, max = 120): string {
   const clean = text.replace(/[`\r\n]+/g, " ").trim();
@@ -1322,6 +1464,73 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
       title: alert ? "Very large diff" : "Large diff",
       detail,
     });
+  }
+
+  // Contributor history (opt-in). Context only, never a verdict on the
+  // author: `first-pr` is info, and the large-diff combination is info
+  // too, so history alone never raises severity or attention — the
+  // size signal above carries the severity and applies to everyone
+  // equally. Bots and insiders (OWNER/MEMBER/COLLABORATOR) are exempt:
+  // a maintainer's or Dependabot's first PR here is not a newcomer to
+  // welcome. Enabled with no usable data warns (human external PRs
+  // only, so bot PRs do not nag about a check that cannot apply).
+  let contributorHistoryStats: ContributorHistoryStats | undefined;
+  if (cfg.contributorHistory.enabled) {
+    const history = normalizeContributorHistory(pr.contributorHistory);
+    const insider = association === "OWNER" || association === "MEMBER" ||
+      association === "COLLABORATOR";
+    const exempt = isBot(pr) || insider;
+    if (!history) {
+      contributorHistoryStats = { missing: true };
+      if (!exempt)
+        push({
+          id: "contributor-history-unavailable",
+          severity: "warn",
+          title: "Contributor-history check could not run",
+          detail: "contributorHistory.enabled is true in the base-branch config, but no " +
+            "contributor-history data was supplied with this PR, so first-PR / " +
+            "prior-merged context was not checked. In the GitHub Action, also set the " +
+            "contributor-history input to true so history is fetched; for CLI/library " +
+            "input, add a contributorHistory object to the PR JSON. This is not a pass.",
+        });
+    } else {
+      contributorHistoryStats = { ...history };
+      if (!exempt && history.firstPr)
+        push({
+          id: "first-pr",
+          severity: "info",
+          title: "First PR from this author in this repository",
+          detail: "Contributor history (opt-in) shows no prior PRs by this author here" +
+            (history.accountAgeDays !== undefined
+              ? `; their GitHub account is ${history.accountAgeDays} day(s) old`
+              : "") +
+            ". Context only — being new is not a negative signal, and every other " +
+            "signal is judged the same as for anyone. A pointer to the contributing " +
+            "guide and test setup usually beats process warnings here.",
+        });
+      if (!exempt && history.priorMergedPrs === 0 && sizeOffenders.length > 0) {
+        const who = history.firstPr
+          ? "This is the author's first PR here"
+          : history.priorPrs !== undefined
+            ? `The author has ${history.priorPrs} prior PR(s) here, none merged`
+            : "The author has no merged PRs here before this one";
+        push({
+          id: "first-pr-large-diff",
+          severity: "info",
+          title: "Large diff, no merged-PR history here",
+          detail: `${who}, and this diff is already over the large-diff bar ` +
+            `(${counted.length} counted file(s), +${additions}/-${deletions} lines` +
+            (hasPathRules
+              ? "; per-path thresholds applied"
+              : `; threshold: >${cfg.thresholds.large.files} files or ` +
+                `>${cfg.thresholds.large.lines} lines`) +
+            "). Info only: the size signal applies to everyone equally — history " +
+            "changes the suggested response (offer to help split it, guide rather " +
+            "than just request changes), not the bar. Being new is not itself a " +
+            "negative signal.",
+        });
+      }
+    }
   }
 
   // Repo constraints. Deliberately judged on `visible` (every file
@@ -1656,6 +1865,9 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
           }
         : {}),
       ...(repoConstraintStats ? { repoConstraints: repoConstraintStats } : {}),
+      ...(contributorHistoryStats
+        ? { contributorHistory: contributorHistoryStats }
+        : {}),
     },
   };
 }

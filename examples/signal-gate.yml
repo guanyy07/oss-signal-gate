@@ -25,6 +25,13 @@ repo_constraints:
   forbidden_paths: ["vendor/**", "*.pem"]
   sensitive_paths: ["src/auth/**"]
   codeowners: true
+# Contributor-history signals (opt-in, info only): first-PR context and
+# large diffs with no merged-PR history here. Being new is never a
+# negative signal by itself. In the Action this also needs the
+# contributor-history: true input to fetch the data; without data the
+# card warns that the check did not run.
+contributor_history:
+  enabled: true
 # Per-path thresholds (monorepos): each counted file joins the bucket of
 # its most specific matching rule; unset fields inherit the globals above.
 path_thresholds:

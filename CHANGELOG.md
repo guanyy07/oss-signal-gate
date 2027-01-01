@@ -8,6 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Contributor-history signals (`contributorHistory` / YAML
+  `contributor_history`, opt-in, default off): `first-pr` (info) when
+  history shows the author's first PR in this repository, and
+  `first-pr-large-diff` (info) when a diff over the large-diff bar
+  arrives with zero prior merged PRs here. The stance is deliberate:
+  being new is not a negative signal — both are info-only, never raise
+  severity or attention, and size/risk signals judge everyone
+  identically; history changes the suggested response (welcome, guide,
+  help split), not the bar. No "new account" alarm and no "trusted
+  contributor" badge; account age is stated as a plain fact when
+  supplied. The Action fetches history only with its new
+  `contributor-history: true` input (Search API counts of prior /
+  prior-merged PRs, `created:<PR created_at>` so this PR never counts
+  itself, plus account age; indexing lag noted in the README);
+  CLI/library input is a `contributorHistory` object
+  (`priorPrs`/`priorMergedPrs`/`firstPr`/`accountAgeDays`, all
+  optional, counts authoritative over the flag, unknown never guessed).
+  Bots and insider associations (OWNER/MEMBER/COLLABORATOR) are exempt.
+  Enabled but no usable data warns (`contributor-history-unavailable`)
+  instead of silently passing, and JSON adds `stats.contributorHistory`
+  when enabled. With history off, output is byte-identical to before,
+  even if history data is present in the input.
 - Repo constraint checks (`repoConstraints` / YAML `repo_constraints`,
   opt-in, default off): `forbiddenPaths` globs alert
   (`forbidden-paths`) and `sensitivePaths` globs warn

@@ -21,6 +21,7 @@ list, and renders a maintainer-attention card into the job summary:
 - ⚠️ Empty or near-empty PR description (untouched templates count as empty)
 - ⚠️ CI/workflow files changed
 - 🚨 Forbidden paths touched, ⚠️ sensitive paths, ℹ️ CODEOWNERS owner review needed (opt-in repo constraints)
+- ℹ️ First PR from this author here / large diff with no merged-PR history (opt-in contributor history — context only, never a mark against newcomers)
 - ℹ️ Vague title, tests-only change, binary files, heavy deletions, and more
 
 No single magic score, **never auto-closes, never comments, never
@@ -69,6 +70,7 @@ PRs is the #1 reason maintainers drop triage tools.
 | `fail-on` | `never` | Fail the job when a signal at or above this severity fires: `alert`, `warn`, or `never`. The card is always written to the step summary first. |
 | `output` | `summary` | `summary` = Markdown card in the job summary; `json` = the same analysis as JSON in the summary. There is deliberately no comment/label/close mode. |
 | `config` | *(auto)* | Rules file path in your repo, loaded from the PR's **base branch** so a PR cannot weaken its own gate. Default auto-discovers `.signal-gate.yml`, then `.oss-signal-gate.json`. `none` disables config loading. Missing file on the base branch → defaults. |
+| `contributor-history` | `false` | Fetch the author's PR history in this repo (prior PRs, prior merged PRs, account age) via the Search API for the opt-in contributor-history signals. Costs extra Search API calls, so it is off by default; it only takes effect when the base-branch config also sets `contributor_history.enabled: true`. |
 
 ## Quick start (CLI)
 
@@ -169,6 +171,9 @@ argue about.
 | `forbidden-paths` | 🚨 alert | A file matches `repoConstraints.forbiddenPaths` (opt-in). Names the pattern and files. |
 | `sensitive-paths` | ⚠️ warn | A file matches `repoConstraints.sensitivePaths` (opt-in): designated reviewers should look. Does not claim review happened. |
 | `codeowners-review` | ℹ️ info / ⚠️ warn | `repoConstraints.codeowners: true` and touched files have owners per the base-branch CODEOWNERS (info, owners listed); warn when the file is missing or invalid, so the check visibly did not run. Never claims review happened. |
+| `first-pr` | ℹ️ info | Opt-in contributor history shows this is the author's first PR in this repository. Context for a welcoming review — being new is not a negative signal, and it never raises attention. |
+| `first-pr-large-diff` | ℹ️ info | Opt-in contributor history shows no merged PRs here before this one, and the diff is already over the large-diff bar. Info only: the size signal carries the severity and applies to everyone equally; history changes the suggested response (guide / help split), not the bar. |
+| `contributor-history-unavailable` | ⚠️ warn | `contributorHistory.enabled: true` but no history data was supplied/fetched, so the history check visibly did not run. Never a silent pass. |
 | `deps-changed` | ℹ️ info | Dependency manifest changed (`package.json`, `go.mod`, `Gemfile`, `requirements*.txt`, …) by a human. New dependencies are a supply-chain surface; routine bot bumps are exempt. |
 
 Notes:
@@ -199,6 +204,11 @@ Notes:
   Risk signals (size, CI, binary, deps, repo constraints) never soften. A first PR should
   get a pointer to the test setup, not a wall of warnings; set
   `newcomer_friendly: false` to judge everyone identically.
+- **Contributor history is context, never a mark against newcomers**
+  (opt-in `contributorHistory`): a first PR is info, a large diff with no
+  merged-PR track record here is info, and neither raises severity or
+  attention — size/risk signals judge everyone identically. See
+  [Contributor-history signals](#contributor-history-signals-opt-in).
 - **Per-path thresholds for monorepos** (opt-in `pathThresholds`): counted
   files are bucketed by the most specific matching glob rule — lenient for
   `docs/**`, strict for `packages/core/**` — and the size, heavy-deletion,
@@ -227,6 +237,9 @@ repo_constraints:
   forbidden_paths: ["vendor/**", "*.pem"]
   sensitive_paths: ["src/auth/**"]
   codeowners: true
+contributor_history:
+  enabled: true   # first-PR context (info only); Action also needs the
+                  # contributor-history input to fetch the data
 disable_signals: [no-linked-issue]
 require_tests: true
 newcomer_friendly: true
@@ -256,6 +269,7 @@ errors, use JSON if you need full YAML.
 | `newcomerFriendly` | boolean | `true` | Soften process nags for first-time contributors (above). Risk signals unchanged. |
 | `pathThresholds` | rule[] | `[]` | Per-path threshold rules for monorepos (below). Empty/absent = exactly the global behaviour. |
 | `repoConstraints` | object | off | Forbidden/sensitive path globs and CODEOWNERS checking (below). Empty/absent = exactly the global behaviour. |
+| `contributorHistory` | object | off | First-PR / prior-merged context signals (below). `enabled: false`/absent = exactly the global behaviour. |
 
 Partial configs merge over the defaults field-by-field. Validation is
 strict: unknown keys, unknown signal IDs, non-integer or inverted thresholds
@@ -337,6 +351,54 @@ Semantics, exactly:
 
 With no `repo_constraints` configured, output is byte-identical to
 before — the feature is strictly opt-in.
+
+### Contributor-history signals (opt-in)
+
+Know whether this is the author's first PR here, and whether a large
+diff arrives with no merged-PR track record in this repository:
+
+```yaml
+contributor_history:
+  enabled: true
+```
+
+plus, in the workflow, the Action input that fetches the data (extra
+Search API calls, so it is a separate opt-in):
+
+```yaml
+      - uses: guanyy07/oss-signal-gate@v1
+        with:
+          contributor-history: true
+```
+
+**The stance, by design: being new is not a negative signal.** Every
+project says it wants new contributors; a triage tool that flags
+"first PR" as a warning works against that and teaches maintainers to
+read newcomers as suspects. So history here only adds *context* and
+one *combination* signal, both info-level: they never raise severity
+or maintainer attention on their own, and size/risk signals judge
+everyone identically. What history changes is the suggested response
+— welcome and point at the contributing guide; offer to help split a
+large first diff instead of just requesting changes — not the bar the
+change has to clear. There is deliberately no "new account" alarm and
+no "trusted contributor" badge (the latter invites rubber-stamping);
+account age, when supplied, is stated as a plain fact on the
+`first-pr` signal.
+
+Semantics, exactly:
+
+| Question | Answer |
+|---|---|
+| Which signals? | `first-pr` (info) when history shows no prior PRs by this author here. `first-pr-large-diff` (info) when history shows zero prior merged PRs here *and* the diff is over the large-diff bar (per-path buckets included, exactly where `large-diff`/`huge-diff` would fire). `contributor-history-unavailable` (warn) when enabled but no usable data was supplied. Each can be turned off via `disableSignals`. |
+| Where does the data come from? | The Action fetches it when its `contributor-history: true` input is set: prior PRs and prior merged PRs in this repo via the Search API (`created:<PR created_at>` excludes this PR itself, so counts are "before this PR" even on re-runs after merge), plus account age from the user record. Search indexing can lag a few minutes, so a PR opened moments ago may be missing from the counts. CLI/library callers supply a `contributorHistory` object in the PR JSON: `{ "priorPrs": 0, "priorMergedPrs": 0, "firstPr": true, "accountAgeDays": 365 }` — every field optional, supply what you know. |
+| What if fields are missing or contradictory? | Counts are authoritative; `firstPr` is only a fallback for callers who know the flag but not the counts, and a merged PR on record disproves a stray `firstPr: true`. Unknown stays unknown: prior PRs with no merged count never guesses a track record, so the combination signal does not fire. Account age alone is not usable history. Malformed counts from library callers are floored/clamped (merged never above prior); the CLI rejects them as bad input (exit 2). |
+| Who is exempt? | Bot PRs and insider associations (`OWNER` / `MEMBER` / `COLLABORATOR`): a maintainer's or Dependabot's first PR here is not a newcomer to welcome, and the unavailable warning does not nag them either. `CONTRIBUTOR` is not exempt — a first PR is still factual context. |
+| Enabled but no data? | The card warns (`contributor-history-unavailable`) instead of silently passing — the usual cause is enabling the config without the Action's `contributor-history` input, or a failed fetch (fetch failures never fail the job). JSON adds `stats.contributorHistory` whenever history is enabled: normalized counts, derived `firstPr`, account age, or `missing: true`. |
+| Interaction with newcomer-friendly? | None. `newcomerFriendly` softening still keys off `author_association` exactly as before; history only adds its own info signals. |
+
+With `contributor_history` absent or `enabled: false`, output is
+byte-identical to before — even if history data is present in the
+input. The feature is strictly opt-in.
 
 **Where config is read from:** the CLI auto-loads `./.signal-gate.yml`
 (else `./.oss-signal-gate.json`) unless `--config` or `--no-config` is
@@ -478,7 +540,7 @@ single-digit ms even at GitHub's 3,000-file API cap) is the point.
 ## Roadmap
 
 - [x] `.gitattributes` `linguist-generated` awareness
-- [ ] Contributor-history signals (first PR, prior merged PRs)
+- [x] Contributor-history signals (first PR, prior merged PRs)
 - [x] False-positive benchmark set from real OSS repos (`test/fixtures/real-prs.json`)
 - [x] Repo constraint checks (CODEOWNERS paths, forbidden dirs)
 - [x] Per-path thresholds for monorepos
