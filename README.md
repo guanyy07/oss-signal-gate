@@ -68,7 +68,7 @@ PRs is the #1 reason maintainers drop triage tools.
 | Input | Default | Description |
 |---|---|---|
 | `fail-on` | `never` | Fail the job when a signal at or above this severity fires: `alert`, `warn`, or `never`. The card is always written to the step summary first. |
-| `output` | `summary` | `summary` = Markdown card in the job summary; `json` = the same analysis as JSON in the summary. There is deliberately no comment/label/close mode. |
+| `output` | `summary` | `summary` = Markdown card in the job summary; `json` = the same analysis as JSON in the summary; `annotations` = `::error`/`::warning`/`::notice` workflow commands in the Actions log (alert/warn/info, at most 10 per severity, the rest counted in a summary `::notice`). There is deliberately no comment/label/close mode. |
 | `config` | *(auto)* | Rules file path in your repo, loaded from the PR's **base branch** so a PR cannot weaken its own gate. Default auto-discovers `.signal-gate.yml`, then `.oss-signal-gate.json`. `none` disables config loading. Missing file on the base branch → defaults. |
 | `contributor-history` | `false` | Fetch the author's PR history in this repo (prior PRs, prior merged PRs, account age) via the Search API for the opt-in contributor-history signals. Costs extra Search API calls, so it is off by default; it only takes effect when the base-branch config also sets `contributor_history.enabled: true`. |
 
@@ -79,6 +79,7 @@ On npm (Node >= 20):
 ```bash
 npx oss-signal-gate pr.json                  # Markdown card
 npx oss-signal-gate pr.json --format json    # machine-readable analysis
+npx oss-signal-gate pr.json --format github  # GitHub Actions annotations (::error/::warning/::notice)
 cat pr.json | npx oss-signal-gate - --fail-on alert
 npx oss-signal-gate pr.json --config .oss-signal-gate.json
 npx oss-signal-gate batch pr1.json pr2.json pr3.json   # rank a queue of PRs
@@ -151,6 +152,15 @@ from signal severities (any alert, or ≥2 warnings → `high`; one warning →
 `medium`). It is deliberately coarse — there is no 0–100 score to game or
 argue about.
 
+`--format github` prints the same signals as GitHub Actions
+workflow-command annotations instead of a card — alert → `::error`,
+warn → `::warning`, info → `::notice`, at most 10 per severity (the
+runner's per-step display limit; overflow is counted in one summary
+`::notice`, never silently dropped), and a clean PR emits one
+`::notice`. The Action exposes this as `output: annotations`. Exit
+codes and `--fail-on` are identical in every format; annotation level
+reflects the signal's own severity, never `--fail-on`.
+
 ## Batch triage (rank a queue of PRs)
 
 A maintainer rarely faces one PR; they face a queue. `batch` runs the
@@ -201,6 +211,7 @@ Semantics, exactly:
 | Question | Answer |
 |---|---|
 | Inputs | One or more PR JSON files, and/or `-` for NDJSON on stdin (one PR object per line, blank lines skipped; `-` at most once, may be mixed with files). A PR JSON carrying GitHub's `number` field is labelled `#123` alongside its source. Titles are escaped (`\|`, `\[`, newlines collapsed) so a title cannot break the table or smuggle a link. |
+| `--format github` | One annotation per signal (`::error` alert, `::warning` warn, `::notice` info), titles carrying the PR label and signal id; the 10-per-severity cap is shared across the queue, overflow is counted in a trailing summary `::notice`, and input errors become `::error`. Untrusted text (titles, ids, paths in details) is workflow-command-escaped, so a PR cannot forge annotations. |
 | `--format json` | `{ total, analyzed, errors, byAttention, results }`; each result has `rank`, `id`, `number`, `title`, `attention`, `highestSeverity`, `signalCounts`, `keySignals` (top 3, highest severity first), `suggestedAction`, the full single-PR `analysis` (`signals`/`attention`/`stats`, identical to single mode), and `error`. |
 | `--fail-on` | Same meaning as single mode, over the whole queue: exit `1` when **any** PR has a signal at/above the severity; the summary is printed either way. |
 | Bad inputs | An unreadable/invalid file or NDJSON line does not abort the queue and is never silently dropped: it becomes an unranked error row (source + reason listed under the table; `rank: null`, `error: "…"` in JSON) and the rest still rank. Exit code is then `2` — taking precedence over `--fail-on`'s `1`, because part of the queue was not analyzed — with the summary still printed. |

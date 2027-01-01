@@ -13,8 +13,9 @@ inputs:
     description: >-
       summary (default): Markdown card in the job summary only.
       json: the same analysis as JSON in the job summary, for tooling
-      that scrapes it. There is deliberately no comment/label/close
-      output mode.
+      that scrapes it. annotations: ::error/::warning/::notice
+      workflow commands in the Actions log instead of a summary card.
+      There is deliberately no comment/label/close output mode.
     required: false
     default: "summary"
   config:
@@ -67,7 +68,8 @@ runs:
         case "${OUTPUT}" in
           summary) FORMAT=md ;;
           json) FORMAT=json ;;
-          *) echo "::error::output must be \"summary\" or \"json\", got \"${OUTPUT}\". There is no comment/label/close mode: signal-gate never auto-closes, comments, or labels."; exit 2 ;;
+          annotations) FORMAT=github ;;
+          *) echo "::error::output must be \"summary\", \"json\" or \"annotations\", got \"${OUTPUT}\". There is no comment/label/close mode: signal-gate never auto-closes, comments, or labels."; exit 2 ;;
         esac
         # Fetch PR metadata and the full file list. --paginate --slurp wraps
         # each page in an outer array; without --slurp, gh concatenates one
@@ -180,7 +182,13 @@ runs:
           > /tmp/osg-card.out 2>/tmp/osg-cli.err
         code=$?
         set -e
-        if [ "${FORMAT}" = "json" ] && [ "${code}" -ne 2 ]; then
+        if [ "${FORMAT}" = "github" ] && [ "${code}" -ne 2 ]; then
+          # Workflow commands only take effect in the log, not the summary.
+          cat /tmp/osg-card.out
+          echo "## 🛡️ OSS Signal Gate" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Signals were emitted as annotations in the job log (output: annotations)." >> "$GITHUB_STEP_SUMMARY"
+        elif [ "${FORMAT}" = "json" ] && [ "${code}" -ne 2 ]; then
           {
             echo "## 🛡️ OSS Signal Gate (JSON)"
             echo ""

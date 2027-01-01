@@ -2203,3 +2203,163 @@ export function renderBatchSummary(batch: BatchAnalysis): string {
   );
   return lines.join("\n");
 }
+
+/**
+ * GitHub Actions workflow-command annotations (`--format github`):
+ * alert signals become `::error`, warn `::warning`, info `::notice`,
+ * so signals show up in the Actions log / PR checks UI without
+ * scraping the job summary. The level reflects the signal's own
+ * severity, never `--fail-on`; the exit code alone decides whether
+ * the job goes red, exactly as with the other formats.
+ *
+ * GitHub displays at most 10 annotations per severity per step;
+ * beyond that, signals are counted in one trailing `::notice`
+ * summary (pointing at `--format json` for the full list) instead
+ * of being silently dropped by the runner. A clean run emits one
+ * `::notice` so "ran and found nothing" is visible in the log.
+ *
+ * All untrusted text (PR title, file paths inside signal details,
+ * batch ids, error messages) is escaped per the workflow-commands
+ * spec, so no PR can forge another command or break out of the
+ * title property.
+ */
+export const GITHUB_ANNOTATION_LIMIT_PER_SEVERITY = 10;
+
+export interface GithubAnnotationsOptions {
+  /**
+   * Maximum annotations emitted per severity before the remainder is
+   * folded into one summary `::notice`. Default:
+   * {@link GITHUB_ANNOTATION_LIMIT_PER_SEVERITY} (10), GitHub's
+   * per-step display limit. Must be a non-negative integer; 0 folds
+   * every signal into the summary.
+   */
+  maxPerSeverity?: number;
+}
+
+/**
+ * Escape a workflow-command message body: `%` first (so the escapes
+ * themselves are not re-escaped), then CR and LF. Without this,
+ * untrusted text could inject a newline and forge a second workflow
+ * command (e.g. a fake `::error`) into the runner log.
+ */
+const githubEscapeData = (value: string): string =>
+  value.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+/**
+ * Escape a workflow-command property value (`title=`, …): the
+ * message-body escapes plus `:` and `,`, which delimit properties.
+ */
+const githubEscapeProperty = (value: string): string =>
+  githubEscapeData(value).replace(/:/g, "%3A").replace(/,/g, "%2C");
+
+const GITHUB_COMMAND: Record<SignalSeverity, string> = {
+  alert: "error",
+  warn: "warning",
+  info: "notice",
+};
+
+/** Shared per-step annotation budget across one render (batch shares it). */
+class GithubAnnotationBudget {
+  private shown: Record<SignalSeverity, number> = { alert: 0, warn: 0, info: 0 };
+  private hidden: Record<SignalSeverity, number> = { alert: 0, warn: 0, info: 0 };
+  readonly lines: string[] = [];
+  constructor(private limit: number) {}
+  /** Emit one annotation, or fold it into the hidden count past the cap. */
+  emit(severity: SignalSeverity, title: string, message: string): void {
+    if (this.shown[severity] >= this.limit) {
+      this.hidden[severity]++;
+      return;
+    }
+    this.shown[severity]++;
+    const chars = Array.from(title);
+    const capped = chars.length <= 200 ? title : `${chars.slice(0, 200).join("")}…`;
+    this.lines.push(
+      `::${GITHUB_COMMAND[severity]} title=${githubEscapeProperty(capped)}::${githubEscapeData(message)}`,
+    );
+  }
+  /** Trailing summary for anything folded away; empty when nothing was. */
+  summary(): string[] {
+    const parts = (Object.keys(this.hidden) as SignalSeverity[])
+      .filter((s) => this.hidden[s] > 0)
+      .map((s) => `${this.hidden[s]} more ${s} signal(s)`);
+    if (!parts.length) return [];
+    return [
+      `::notice title=${githubEscapeProperty("oss-signal-gate")}::${githubEscapeData(
+        `oss-signal-gate: ${parts.join(", ")} not shown (GitHub displays at most ` +
+          `${this.limit} annotations per severity per step); ` +
+          "re-run with --format json for the full list.",
+      )}`,
+    ];
+  }
+}
+
+function githubBudget(options: GithubAnnotationsOptions): GithubAnnotationBudget {
+  const limit = options.maxPerSeverity ?? GITHUB_ANNOTATION_LIMIT_PER_SEVERITY;
+  if (!Number.isInteger(limit) || limit < 0)
+    throw new RangeError(`maxPerSeverity must be a non-negative integer, got ${limit}`);
+  return new GithubAnnotationBudget(limit);
+}
+
+function emitSignals(
+  budget: GithubAnnotationBudget,
+  signals: Signal[],
+  prefix: string,
+): void {
+  for (const s of signals)
+    budget.emit(s.severity, `${prefix}${s.id}`, `${s.title} — ${s.detail}`);
+}
+
+/** Render one PR's analysis as GitHub Actions annotations. */
+export function renderGithubAnnotations(
+  pr: PullRequestInput,
+  a: Analysis,
+  options: GithubAnnotationsOptions = {},
+): string {
+  const budget = githubBudget(options);
+  const number = prNumber(pr);
+  const label = number !== null ? `PR #${number}` : "PR";
+  if (!a.signals.length)
+    return (
+      `::notice title=${githubEscapeProperty("oss-signal-gate")}::${githubEscapeData(
+        `oss-signal-gate: ${label} — no signals (attention: ${a.attention}, ` +
+          `${a.stats.countedFiles} counted file(s)). Nothing here needs special attention.`,
+      )}`
+    );
+  emitSignals(budget, a.signals, "oss-signal-gate: ");
+  return [...budget.lines, ...budget.summary()].join("\n");
+}
+
+/**
+ * Render a batch as GitHub Actions annotations. The per-severity cap
+ * is shared across the whole batch (GitHub's budget is per step, not
+ * per PR); each annotation title carries the PR label so the log
+ * stays attributable. Input errors become `::error` annotations —
+ * they are why the CLI exits 2 — and count against the alert budget.
+ * A batch with no signals and no errors emits one `::notice`.
+ */
+export function renderBatchGithubAnnotations(
+  batch: BatchAnalysis,
+  options: GithubAnnotationsOptions = {},
+): string {
+  const budget = githubBudget(options);
+  for (const r of batch.results) {
+    const label = r.number !== null ? `#${r.number} (${r.id})` : r.id;
+    if (r.error !== null || !r.analysis) {
+      budget.emit(
+        "alert",
+        `oss-signal-gate: ${label}: input error`,
+        `${label}: input error — ${r.error ?? "not analyzed"}. Fix the input and re-run.`,
+      );
+      continue;
+    }
+    emitSignals(budget, r.analysis.signals, `oss-signal-gate: ${label}: `);
+  }
+  if (!budget.lines.length && !budget.summary().length)
+    return (
+      `::notice title=${githubEscapeProperty("oss-signal-gate")}::${githubEscapeData(
+        `oss-signal-gate: batch — ${batch.analyzed} PR(s) analyzed, no signals ` +
+          `(attention: ${batch.byAttention.high} high, ${batch.byAttention.medium} medium, ` +
+          `${batch.byAttention.low} low).`,
+      )}`
+    );
+  return [...budget.lines, ...budget.summary()].join("\n");
+}

@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- GitHub Actions annotations (`--format github`, library
+  `renderGithubAnnotations` / `renderBatchGithubAnnotations`, Action
+  `output: annotations`): alert signals become `::error`, warn
+  `::warning`, info `::notice`, so signals land in the Actions log /
+  PR checks UI without scraping the job summary. At most 10
+  annotations per severity (GitHub's per-step display limit; shared
+  across the whole queue in batch mode), overflow counted in one
+  trailing summary `::notice` instead of being silently dropped by
+  the runner; a clean PR (or all-clean batch) emits one `::notice`.
+  Batch annotation titles carry the PR label, input errors become
+  `::error`, and all untrusted text is workflow-command-escaped
+  (`%`, CR, LF, plus `:`/`,` in titles) so a PR cannot forge
+  annotations. Annotation level reflects the signal's own severity,
+  never `--fail-on`; exit codes are identical in every format.
+  Default Markdown/JSON output is unchanged.
 - Batch triage (`batch` subcommand, library `analyzeBatch` /
   `renderBatchSummary`): rank a queue of PRs instead of carding one at
   a time. Inputs are multiple PR JSON files and/or `-` for NDJSON on

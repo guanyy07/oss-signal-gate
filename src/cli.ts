@@ -4,8 +4,10 @@ import {
   analyzeBatch,
   analyzePr,
   parseSignalGateYaml,
+  renderBatchGithubAnnotations,
   renderBatchSummary,
   renderCard,
+  renderGithubAnnotations,
   resolveConfig,
   ConfigError,
   YamlError,
@@ -48,7 +50,14 @@ Input:
   never a negative signal by itself.
 
 Options:
-  --format md|json       Output format (default: md; "markdown" also works)
+  --format md|json|github
+                         Output format (default: md; "markdown" also works).
+                         "github" prints GitHub Actions annotations
+                         (::error/::warning/::notice, at most 10 per
+                         severity, the rest counted in a summary
+                         ::notice) for the Actions log; in batch mode
+                         the cap is shared across the queue and input
+                         errors become ::error annotations
   --fail-on alert|warn|never
                          Exit 1 when a signal at/above this severity fires
                          (default: never). The card is printed either way.
@@ -109,7 +118,7 @@ function fail(message: string): never {
 interface Options {
   batch: boolean;
   inputs: string[];
-  format: "md" | "json";
+  format: "md" | "json" | "github";
   failOn: "alert" | "warn" | "never";
   configPath?: string;
   gitattributesPath?: string;
@@ -142,7 +151,8 @@ function parseArgs(args: string[]): Options {
       const v = takeValue("--format");
       if (v === "md" || v === "markdown") opts.format = "md";
       else if (v === "json") opts.format = "json";
-      else fail(`--format must be "md" or "json", got "${v}".`);
+      else if (v === "github") opts.format = "github";
+      else fail(`--format must be "md", "json" or "github", got "${v}".`);
     } else if (arg === "--fail-on") {
       const v = takeValue("--fail-on");
       if (v === "alert" || v === "warn" || v === "never") opts.failOn = v;
@@ -326,7 +336,13 @@ if (!opts.batch) {
     if (err instanceof ConfigError) fail(`invalid config: ${err.message}`);
     throw err;
   }
-  console.log(opts.format === "json" ? JSON.stringify(analysis, null, 2) : renderCard(pr, analysis));
+  console.log(
+    opts.format === "json"
+      ? JSON.stringify(analysis, null, 2)
+      : opts.format === "github"
+        ? renderGithubAnnotations(pr, analysis)
+        : renderCard(pr, analysis),
+  );
   process.exit(failOnTripped(analysis.signals.map((s) => s.severity)) ? 1 : 0);
 }
 
@@ -380,7 +396,13 @@ try {
   if (err instanceof ConfigError) fail(`invalid config: ${err.message}`);
   throw err;
 }
-console.log(opts.format === "json" ? JSON.stringify(batch, null, 2) : renderBatchSummary(batch));
+console.log(
+  opts.format === "json"
+    ? JSON.stringify(batch, null, 2)
+    : opts.format === "github"
+      ? renderBatchGithubAnnotations(batch)
+      : renderBatchSummary(batch),
+);
 
 // Input errors (2) take precedence over --fail-on (1): with part of the
 // queue unanalyzed, "a threshold tripped" is not the headline result.
