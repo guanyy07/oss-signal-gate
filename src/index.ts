@@ -19,8 +19,8 @@ export interface PrFile {
   status?: string;
   /**
    * GitHub API field: the path before a rename (`status: "renamed"`).
-   * Path-identity signals (CI, dependency manifests, repo constraints,
-   * CODEOWNERS) judge BOTH ends of a rename: renaming
+   * Path-identity signals (CI, dependency manifests, binary files,
+   * repo constraints, CODEOWNERS) judge BOTH ends of a rename: renaming
    * `.github/workflows/ci.yml` to `ci.yml.disabled` disables CI exactly
    * like deleting it, and moving a file out of a forbidden/sensitive/
    * owned path must not escape the check that deleting it would trip.
@@ -1879,18 +1879,37 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
     });
   }
 
-  const binaryFiles = visible.filter((f) => isBinaryFile(f.filename));
+  // Both ends of a rename: binary content does not become reviewable
+  // by changing its extension (helper.exe -> helper.dat used to read
+  // as a clean pure rename with no signal at all).
+  const binaryFiles = visible.filter((f) => {
+    const prev = previousFilename(f);
+    return isBinaryFile(f.filename) || (prev !== undefined && isBinaryFile(prev));
+  });
   if (binaryFiles.length > 0) {
     // An executable under test/fixtures is test data (still listed, info);
-    // one shipped outside tests is what deserves the warning.
-    const executable = binaryFiles.some(
-      (f) => EXECUTABLE_EXT.test(f.filename) && categorize(f.filename) !== "test",
-    );
+    // one shipped outside tests is what deserves the warning. Judged
+    // per end, so a fixture executable renamed out stays info while a
+    // shipped executable renamed into the fixtures still warns, exactly
+    // as deleting it would.
+    const executable = binaryFiles.some((f) => {
+      const prev = previousFilename(f);
+      return [f.filename, ...(prev ? [prev] : [])].some(
+        (p) => EXECUTABLE_EXT.test(p) && categorize(p) !== "test",
+      );
+    });
+    const renamedToNonBinary = binaryFiles.some((f) => {
+      const prev = previousFilename(f);
+      return prev !== undefined && isBinaryFile(prev) && !isBinaryFile(f.filename);
+    });
     push({
       id: "binary-files",
       severity: executable ? "warn" : "info",
       title: executable ? "Executable/archive binary files changed" : "Binary files changed",
-      detail: `${binaryFiles.length} binary file(s): ${listFiles(binaryFiles)}. Binaries cannot be reviewed line-by-line${executable ? "; executables/archives deserve extra scrutiny" : " (screenshots/fixtures are often fine)"}.`,
+      detail: `${binaryFiles.length} binary file(s): ${listFiles(binaryFiles)}. Binaries cannot be reviewed line-by-line${executable ? "; executables/archives deserve extra scrutiny" : " (screenshots/fixtures are often fine)"}.` +
+        (renamedToNonBinary
+          ? " A binary file renamed to a non-binary extension is still binary content."
+          : ""),
     });
   }
 

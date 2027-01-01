@@ -158,6 +158,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `binary-files` now judges both ends of a rename, like the other
+  path-identity signals: renaming `tools/helper.exe` to
+  `tools/helper.dat` (or `logo.png` to `logo.txt`) previously produced
+  a clean, low-attention card, because only the new path's extension
+  was checked and a pure rename counts as no review volume — binary
+  content does not become reviewable by changing its extension.
+  Severity is judged per end: a fixture executable renamed out of the
+  fixtures stays info, while a shipped executable renamed into the
+  fixtures still warns, exactly as deleting it would.
+  `stats.binaryFiles` counts these renames too.
 - Renames are judged on both paths (`previous_filename`, previously
   ignored): path-identity signals — `ci-workflow-changed`,
   `deps-changed`, `forbidden-paths`, `sensitive-paths`, and CODEOWNERS

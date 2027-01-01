@@ -1006,3 +1006,59 @@ test("ordinary renames stay quiet; previous_filename only counts for renames", (
     }],
   }, { ignorePaths: ["archive/**"] }), []);
 });
+
+test("renaming a binary to a non-binary extension still fires binary-files", () => {
+  // Content does not become reviewable by changing its extension:
+  // helper.exe -> helper.dat used to produce a clean, low-attention
+  // card (pure rename, new path not binary-shaped).
+  const exe = analyzePr({
+    title: "chore: rename the helper tool data file",
+    body: goodBody,
+    files: [{
+      filename: "tools/helper.dat", previous_filename: "tools/helper.exe",
+      additions: 0, deletions: 0, status: "renamed",
+    }],
+  });
+  const signal = exe.signals.find((s) => s.id === "binary-files");
+  assert.equal(signal?.severity, "warn");
+  assert.match(signal?.detail ?? "", /helper\.exe → tools\/helper\.dat/);
+  assert.match(signal?.detail ?? "", /still binary/);
+  assert.equal(exe.stats.binaryFiles, 1);
+  assert.equal(exe.attention, "medium");
+
+  // Media renamed to a text extension is still binary content (info).
+  const png = analyzePr({
+    title: "chore: rename the logo asset file",
+    body: goodBody,
+    files: [{
+      filename: "assets/logo.txt", previous_filename: "assets/logo.png",
+      additions: 0, deletions: 0, status: "renamed",
+    }],
+  });
+  assert.equal(png.signals.find((s) => s.id === "binary-files")?.severity, "info");
+
+  // Severity is judged per end: a fixture executable renamed out of
+  // the fixtures is binary info, not a shipped-executable warn; a
+  // shipped executable renamed into the fixtures still warns, exactly
+  // as deleting it would.
+  const fixtureOut = analyzePr({
+    title: "chore: move the sample binary out of fixtures",
+    body: goodBody,
+    files: [{
+      filename: "tools/sample.dat", previous_filename: "test/fixtures/sample.exe",
+      additions: 0, deletions: 0, status: "renamed",
+    }],
+  });
+  assert.equal(
+    fixtureOut.signals.find((s) => s.id === "binary-files")?.severity, "info");
+  const shippedIn = analyzePr({
+    title: "chore: move the helper binary into fixtures",
+    body: goodBody,
+    files: [{
+      filename: "test/fixtures/helper.exe", previous_filename: "tools/helper.exe",
+      additions: 0, deletions: 0, status: "renamed",
+    }],
+  });
+  assert.equal(
+    shippedIn.signals.find((s) => s.id === "binary-files")?.severity, "warn");
+});

@@ -228,7 +228,7 @@ Semantics, exactly:
 | `empty-description` | ⚠️ warn / ℹ️ info | Body shorter than `minBodyLength` (default 20) after stripping HTML comments, headings, and empty checkboxes. Downgraded to info when the title is specific and an issue is linked (a refs-only body is thin, not empty), for first-time contributors, and on docs-only PRs (the diff and title carry the context). |
 | `ci-workflow-changed` | ⚠️ warn | `.github/workflows/**`, `.github/actions/**`, `.gitlab-ci.yml`, `.circleci/**`, `azure-pipelines.yml`, `Jenkinsfile`, or `.travis.yml` changed — including a workflow renamed *out* of its CI path (`ci.yml` → `ci.yml.disabled` disables it like deleting it; renames are judged on both paths via `previous_filename`). |
 | `files-truncated` | ⚠️ warn | PR's `changed_files` exceeds the listed files (GitHub caps the files API at 3,000), so size signals are a lower bound. |
-| `binary-files` | ℹ️ info / ⚠️ warn | Binary-extension files changed. Info for media/docs assets and executables under test/fixture paths; warn for shipped executables/archives (`.exe`, `.dll`, `.so`, `.zip`, `.wasm`, …). |
+| `binary-files` | ℹ️ info / ⚠️ warn | Binary-extension files changed, including a binary renamed to a non-binary extension (`helper.exe` → `helper.dat` is still binary content). Info for media/docs assets and executables under test/fixture paths; warn for shipped executables/archives (`.exe`, `.dll`, `.so`, `.zip`, `.wasm`, …), judged on either end of a rename. |
 | `vague-title` | ℹ️ info | Title is only generic words ("update stuff") or shorter than `minTitleLength` (default 10) after stripping a conventional-commit prefix. `Fix #123` and version bumps are exempt. |
 | `tests-only` | ℹ️ info | Every counted file is a test/fixture. Usually a quick review (not fired when the tests are being deleted — see `tests-removed`). |
 | `tests-removed` | ⚠️ warn / ℹ️ info | Test files deleted or gutted (surviving in name only) with a net test-line loss ≥ `thresholds.testsRemoved.minLines` (default 50) after offsetting added test lines, so moving/replacing tests stays quiet; fixture/testdata churn excluded. Warn when surviving code changed in the same PR (the make-CI-green-by-deleting-tests shape; subsumes `code-without-tests` instead of double-warning); info when no live code changed (feature removal taking its tests) and for first-time contributors. Deleted tests never satisfy `code-without-tests` or count as verification. |
@@ -256,11 +256,13 @@ Notes:
   pure renames (`status: "renamed"` with zero line changes — a 60-file
   directory move is not a huge diff; renames with edits still count),
   and anything matching your `ignorePaths`. Path-identity signals
-  (`ci-workflow-changed`, `deps-changed`, repo constraints, CODEOWNERS)
-  judge both ends of a rename via `previous_filename`: renaming a
-  workflow out of `.github/workflows/` disables it like deleting it,
-  and moving a file out of a forbidden/sensitive/owned path does not
-  escape the check. Volume signals judge the new path only — a pure
+  (`ci-workflow-changed`, `deps-changed`, `binary-files`, repo
+  constraints, CODEOWNERS) judge both ends of a rename via
+  `previous_filename`: renaming a workflow out of
+  `.github/workflows/` disables it like deleting it, renaming
+  `helper.exe` to `helper.dat` does not make it reviewable, and moving
+  a file out of a forbidden/sensitive/owned path does not escape the
+  check. Volume signals judge the new path only — a pure
   rename reports no line count, so `tests-removed` cannot apply its
   line threshold to a test file renamed out of the test path.
 - When nothing is counted (lockfile/generated/pure-rename-only PR), the
