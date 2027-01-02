@@ -1776,17 +1776,20 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
   // only a net loss at/above the threshold fires. Fixture/testdata/
   // mock data is excluded: golden-data churn is routine when behaviour
   // changes, and snapshots are already generated-excluded. A "gutted"
-  // file survives in name only (net loss >= threshold, additions at
-  // most a quarter of deletions); a removed file counts at any size,
-  // so deleting many small test files aggregates. Warn when surviving
-  // code changed alongside (the make-CI-green shape); info when no
-  // live code changed (feature removal deletes its tests too).
+  // file survives in name only (additions at most a quarter of
+  // deletions); the threshold applies to the aggregate net loss, not
+  // per file, so gutting spread across many files aggregates exactly
+  // like deleting many small test files does — 6 x -25 loses the same
+  // coverage as one -150 file and must not read as "tests touched".
+  // Warn when surviving code changed alongside (the make-CI-green
+  // shape); info when no live code changed (feature removal deletes
+  // its tests too).
   const trMinLines = cfg.thresholds.testsRemoved.minLines;
   const realTestFiles = testFiles.filter((f) => !FIXTURE_DIR.test(f.filename));
   const removedTests = realTestFiles.filter((f) => f.status === "removed");
   const guttedTests = realTestFiles.filter((f) =>
     f.status !== "removed" && f.status !== "added" &&
-    num(f.deletions) - num(f.additions) >= trMinLines &&
+    num(f.deletions) > num(f.additions) &&
     num(f.additions) * 4 <= num(f.deletions));
   const testLossLines =
     [...removedTests, ...guttedTests].reduce((s, f) => s + num(f.deletions), 0);
@@ -1808,7 +1811,7 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
         listFiles(removedTests));
     if (guttedTests.length > 0)
       parts.push(
-        `${guttedTests.length} test file(s) gutted ` +
+        `${guttedTests.length} test file(s) gutted or shrunk ` +
         `(+${guttedTests.reduce((s, f) => s + num(f.additions), 0)}/` +
         `-${guttedTests.reduce((s, f) => s + num(f.deletions), 0)} lines): ` +
         listFiles(guttedTests));

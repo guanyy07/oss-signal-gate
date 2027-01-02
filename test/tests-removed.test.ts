@@ -94,6 +94,47 @@ test("below the net-loss threshold stays quiet; many small deletions aggregate",
   assert.match(sig(many, "tests-removed")!.detail, /6 test file\(s\) deleted/);
 });
 
+test("gutting spread across many test files aggregates like deletions do", () => {
+  // The threshold is on net test-line loss, so spreading the same loss
+  // over several files must not evade it: 6 x -25 surviving test files
+  // lose exactly as much coverage as one -150 file (or six deleted
+  // -25 files, which already aggregate). This used to read as a clean,
+  // low-attention card — the shrunk files even counted as "tests
+  // touched" for code-without-tests.
+  const spread = pr([
+    f("src/parser.ts", 18, 6, "modified"),
+    ...Array.from({ length: 6 }, (_, i) => f(`test/part${i}.test.ts`, 0, 25, "modified")),
+  ]);
+  const a = analyzePr(spread);
+  assert.equal(sig(spread, "tests-removed")?.severity, "warn");
+  assert.match(sig(spread, "tests-removed")!.detail, /6 test file\(s\) gutted or shrunk/);
+  assert.match(sig(spread, "tests-removed")!.detail, /Net test change is -150/);
+  assert.ok(!ids(spread).includes("code-without-tests"));
+  assert.equal(a.attention, "medium");
+
+  // Controls: the same spread below the net-loss threshold stays
+  // quiet, added tests offset spread shrinkage just as they offset
+  // deletions, and per-file refactors (additions keeping pace) are
+  // not gutting however large the churn.
+  const belowThreshold = pr([
+    f("src/parser.ts", 18, 6, "modified"),
+    ...Array.from({ length: 6 }, (_, i) => f(`test/part${i}.test.ts`, 0, 5, "modified")),
+  ]);
+  assert.ok(!ids(belowThreshold).includes("tests-removed"));
+  const offset = pr([
+    f("src/parser.ts", 18, 6, "modified"),
+    ...Array.from({ length: 6 }, (_, i) => f(`test/part${i}.test.ts`, 0, 25, "modified")),
+    f("test/new-suite.test.ts", 120, 0, "added"),
+  ]);
+  assert.ok(!ids(offset).includes("tests-removed"));
+  const refactored = pr([
+    f("src/parser.ts", 18, 6, "modified"),
+    f("test/a.test.ts", 40, 100, "modified"),
+    f("test/b.test.ts", 40, 100, "modified"),
+  ]);
+  assert.ok(!ids(refactored).includes("tests-removed"));
+});
+
 test("fixture/testdata churn is not test removal", () => {
   const p = pr([
     f("src/parser.ts", 18, 6, "modified"),

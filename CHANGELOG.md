@@ -8,10 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `tests-removed` signal (warn/info): test files deleted or gutted
-  (surviving in name only: net loss per file at/above the threshold,
-  additions at most a quarter of deletions) with a net test-line loss
-  at/above `thresholds.testsRemoved.minLines` (default 50; YAML
+- `tests-removed` signal (warn/info): test files deleted or
+  gutted/shrunk (additions at most a quarter of deletions per file;
+  the loss threshold is aggregate, so spreading the gutting across
+  many files counts like deleting many small files) with a net
+  test-line loss at/above `thresholds.testsRemoved.minLines`
+  (default 50; YAML
   `tests_removed.min_lines`) after offsetting added test lines — so
   moving tests, migrating frameworks, and replacing obsolete tests
   stay quiet, and fixture/testdata churn is excluded. Warn when
@@ -158,6 +160,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `tests-removed` no longer misses gutting spread across files: the
+  per-file "gutted" test required each file's own net loss to reach
+  `thresholds.testsRemoved.minLines`, so deleting 25 lines from each
+  of six surviving test files alongside a code change produced a
+  clean, low-attention card (the shrunk files even counted as "tests
+  touched"), while the same 150 lines from one file — or six deleted
+  files — warned. The threshold now applies to the aggregate net
+  loss as documented; per-file refactors whose additions keep pace
+  (more than a quarter of deletions) still stay quiet, and added test
+  lines still offset the loss.
 - Malformed identity fields no longer crash `analyzePr`: a non-string
   `author_association`, `user.login`, or `user.type` from a library
   caller (and a null PR object) previously threw a `TypeError`, while
