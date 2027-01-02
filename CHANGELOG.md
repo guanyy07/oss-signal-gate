@@ -160,6 +160,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `ignorePaths` patterns are now normalized and validated like every
+  other config glob list (`pathThresholds`, `repoConstraints`); it was
+  the one list that skipped that step, so spellings a maintainer
+  plausibly writes — `./dist/**`, `dist\**`, ` dist/** ` — silently
+  matched nothing and the PR still read as a huge diff, with no error
+  to explain why the ignore rule did not apply. Those spellings now
+  normalize to `dist/**` (as does `dist/`), file paths are normalized
+  for matching the same way, and forms the dialect cannot express
+  (`/dist/**`, `!dist/**`, `dist/[a-z]*.js`, `{dist,build}/**`,
+  `dist/***`, `dist//**`, `../dist/**`) are config errors instead of
+  dead rules.
 - `Jenkinsfile` and `CODEOWNERS` are categorized as infra, not code.
   Both are extensionless repo-governance files, and every other CI
   file already escaped `code-without-tests` by being config by

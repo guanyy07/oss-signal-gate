@@ -312,6 +312,59 @@ test("ignorePaths excludes files from stats and file-based signals", () => {
   assert.equal(a.stats.countedFiles, 2);
 });
 
+test("ignorePaths patterns are normalized and validated like the other glob lists", () => {
+  // ignorePaths was the one glob list that skipped the strict
+  // normalization pathThresholds/repoConstraints get, so spellings a
+  // maintainer plausibly writes ("./dist/**" from a gitignore habit,
+  // Windows separators, stray spaces) silently matched nothing and the
+  // PR still read as a huge untested diff — a dead rule, no error.
+  const pr = {
+    title: "chore: rebuild the bundled output files",
+    body: goodBody,
+    files: [
+      ...Array.from({ length: 40 }, (_, i) => ({
+        filename: `dist/f${i}.js`,
+        additions: 100,
+        deletions: 0,
+      })),
+      { filename: "src/a.ts", additions: 5, deletions: 1 },
+      { filename: "src/a.test.ts", additions: 5, deletions: 0 },
+    ],
+  };
+  for (const pattern of ["./dist/**", "dist\\**", " dist/** ", "dist/"]) {
+    const a = analyzePr(pr, { ignorePaths: [pattern] });
+    assert.equal(a.stats.ignoredFiles, 40, pattern);
+    assert.ok(!a.signals.some((s) => s.id.includes("diff")), pattern);
+  }
+  assert.deepEqual(
+    resolveConfig({ ignorePaths: ["./dist/", "build\\**"] }).ignorePaths,
+    ["dist/**", "build/**"],
+  );
+  // Forms the dialect cannot express are config errors, not dead rules:
+  // gitignore-style negation/anchoring, character classes, brace
+  // expansion, "***", empty segments, and ".." segments.
+  for (const pattern of [
+    "/dist/**", "!dist/**", "dist/[a-z]*.js", "{dist,build}/**",
+    "dist/***", "dist//**", "../dist/**", "dist/./**", "  ",
+  ])
+    assert.throws(() => resolveConfig({ ignorePaths: [pattern] }), ConfigError, pattern);
+  assert.throws(() => resolveConfig({ ignorePaths: [42] }), ConfigError);
+  // File paths are normalized for matching too (library/Windows
+  // callers), same as per-path and repo-constraint matching.
+  const windowsy = analyzePr({
+    title: "chore: rebuild the bundled output files",
+    body: goodBody,
+    files: [
+      { filename: "./dist/a.js", additions: 900, deletions: 0 },
+      { filename: "dist\\b.js", additions: 900, deletions: 0 },
+      { filename: "src/a.ts", additions: 5, deletions: 1 },
+      { filename: "src/a.test.ts", additions: 5, deletions: 0 },
+    ],
+  }, { ignorePaths: ["dist/**"] });
+  assert.equal(windowsy.stats.ignoredFiles, 2);
+  assert.ok(!windowsy.signals.some((s) => s.id.includes("diff")));
+});
+
 test("matchGlob semantics", () => {
   assert.ok(matchGlob("dist/**", "dist/a/b.js"));
   assert.ok(matchGlob("**/*.snap", "test/x/y.snap"));

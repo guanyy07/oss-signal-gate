@@ -207,7 +207,13 @@ export interface SignalGateConfig {
      */
     testsRemoved: { minLines: number };
   };
-  /** Globs excluded from counted stats and every file-based signal. */
+  /**
+   * Normalized repo-relative globs excluded from counted stats and
+   * every file-based signal. Validated and normalized exactly like
+   * per-path / repo-constraint patterns (see normalizeRulePattern):
+   * a spelling the dialect cannot express is a config error, never a
+   * silently-dead rule that leaves the noisy signal running.
+   */
   ignorePaths: string[];
   /**
    * Per-path threshold rules (default none). Opt-in: with no rules the
@@ -368,7 +374,8 @@ function mergeHeavyDeletions(
 }
 
 /**
- * Validate and normalize a per-path glob. Normalization: surrounding
+ * Validate and normalize a config glob (per-path, repo-constraint, and
+ * ignore-path patterns all share this dialect). Normalization: surrounding
  * whitespace trimmed, `\` becomes `/`, leading `./` stripped, and a
  * trailing `/` means the whole subtree (`docs/` ≡ `docs/**`, same as
  * ignorePaths). Everything the glob dialect cannot express is a config
@@ -604,7 +611,12 @@ export function resolveConfig(input?: unknown): SignalGateConfig {
     }
   }
 
-  if (input.ignorePaths !== undefined) cfg.ignorePaths = stringArray(input.ignorePaths, "ignorePaths");
+  if (input.ignorePaths !== undefined) {
+    if (!Array.isArray(input.ignorePaths))
+      throw new ConfigError('"ignorePaths" must be an array of glob strings.');
+    cfg.ignorePaths = input.ignorePaths.map((raw, i) =>
+      normalizeRulePattern(raw, `ignorePaths[${i}]`, "ignore-path"));
+  }
 
   if (input.disableSignals !== undefined) {
     const ids = stringArray(input.disableSignals, "disableSignals");
@@ -1316,7 +1328,7 @@ function sanitizeInline(text: string, max = 120): string {
 }
 
 /**
- * Path normalization for per-path matching only (GitHub paths already use
+ * Path normalization for config-glob matching (GitHub paths already use
  * `/`; this covers library/Windows callers): `\` becomes `/`, leading
  * `./` segments are stripped, and repeated `/` collapse. Matching stays
  * case-sensitive, like ignorePaths and git itself, and `..` segments are
@@ -1393,7 +1405,8 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
   const num = (v: number) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, v) : 0);
   const lines = (f: PrFile) => num(f.additions) + num(f.deletions);
   const ignoreMatchers = cfg.ignorePaths.map(compileGlob);
-  const ignoredSet = new Set(allFiles.filter((f) => ignoreMatchers.some((m) => m(f.filename))));
+  const ignoredSet = new Set(allFiles.filter((f) =>
+    ignoreMatchers.some((m) => m(normalizePathForMatch(f.filename)))));
   const ignored = [...ignoredSet];
   const visible = allFiles.filter((f) => !ignoredSet.has(f));
   const attrRules = typeof pr?.gitattributes === "string"

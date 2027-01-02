@@ -340,7 +340,7 @@ errors, use JSON if you need full YAML.
 | `thresholds.generatedHeavy.minLines` / `.minShare` | positive int / number (0,1] | `500` / `0.8` | `generated-heavy` fires at/above both: generated/lock lines and their share of all changed lines. |
 | `thresholds.heavyDeletions.minDeletions` / `.ratio` | positive int / number [1,1000] | `200` / `4` | `heavy-deletions` fires at/above both: counted deletions and the deletions/additions ratio. |
 | `thresholds.testsRemoved.minLines` | positive int | `50` | `tests-removed` fires when net test-line loss (deleted/gutted test deletions minus surviving test additions) reaches this. |
-| `ignorePaths` | string[] | `[]` | Globs excluded from counted stats **and** every file-based signal (so ignoring `.github/**` also silences `ci-workflow-changed` — deliberately, and safe because the Action reads config from the base branch). |
+| `ignorePaths` | string[] | `[]` | Globs excluded from counted stats **and** every file-based signal (so ignoring `.github/**` also silences `ci-workflow-changed` — deliberately, and safe because the Action reads config from the base branch). Same dialect and strict validation as the other glob lists: `./dist/**`, `dist\**`, and `dist/` normalize to `dist/**`; `/dist/**`, `!…`, `[...]`, `{a,b}`, `***`, `//`, and `..` are config errors, never silently-dead rules. |
 | `disableSignals` | string[] | `[]` | Signal IDs to never emit. Unknown IDs are a config error. |
 | `requireTests` | boolean | `true` | `false` disables `code-without-tests` (equivalent to listing it in `disableSignals`). |
 | `minTitleLength` | int 0–200 | `10` | Minimum specific-title length for `vague-title`. |
@@ -363,7 +363,10 @@ design rule, not a setting you can flip.**
 matches zero directories), `*` matches any characters except `/`, `?` matches
 one character except `/`. A pattern with no `/` matches the basename at any
 depth (`*.snap`). Matching is case-sensitive, paths use `/`, and dotfiles
-match (`.github/**` works).
+match (`.github/**` works). Every config glob list (`ignorePaths`,
+per-path rules, repo constraints) shares this dialect and its strict
+validation/normalization, so a pattern the dialect cannot express is a
+config error everywhere, not a silently-dead rule in one list.
 
 ### Per-path thresholds (monorepos)
 
