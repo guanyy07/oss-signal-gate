@@ -1249,10 +1249,15 @@ const KNOWN_BOT_LOGINS = new Set([
   "snyk-bot", "imgbot", "allcontributors", "codecov", "coveralls",
 ]);
 function isBot(pr: PullRequestInput): boolean {
-  const login = (pr.user?.login ?? "").toLowerCase();
+  // Malformed (non-string) login/type from library callers mean "not a
+  // known bot", never a crash — same tolerance as title/body/files.
+  const rawLogin = pr?.user?.login;
+  const login = typeof rawLogin === "string" ? rawLogin.toLowerCase() : "";
+  const rawType = pr?.user?.type;
+  const type = typeof rawType === "string" ? rawType.toLowerCase() : "";
   // Self-hosted automation often runs under a plain User account (PAT):
   // dependabot/renovate without the [bot] suffix is still a bot PR.
-  return pr.user?.type?.toLowerCase() === "bot" || login.endsWith("[bot]") ||
+  return type === "bot" || login.endsWith("[bot]") ||
     KNOWN_BOT_LOGINS.has(login);
 }
 
@@ -1366,6 +1371,9 @@ function listFiles(files: PrFile[], max = 5): string {
 }
 
 export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis {
+  // A null/non-object PR from a library caller is an empty PR, not a
+  // crash (title/body/files below already tolerate malformed values).
+  if (!pr || typeof pr !== "object") pr = {} as PullRequestInput;
   const cfg = resolveConfig(configInput);
   const disabled = new Set(cfg.disableSignals);
   const title = typeof pr?.title === "string" ? pr.title : "";
@@ -1482,7 +1490,8 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
   const push = (s: Signal) => {
     if (!disabled.has(s.id)) signals.push(s);
   };
-  const association = (pr.author_association ?? "").toUpperCase();
+  const association = typeof pr.author_association === "string"
+    ? pr.author_association.toUpperCase() : "";
   const newcomer = cfg.newcomerFriendly && !isBot(pr) &&
     (association === "FIRST_TIME_CONTRIBUTOR" || association === "FIRST_TIMER" ||
      association === "NONE");
@@ -2288,7 +2297,7 @@ export function analyzeBatch(
       rank: null, // assigned after sorting
       id: e.id ?? (number !== null ? `#${number}` : `pr-${i + 1}`),
       number,
-      title: typeof pr.title === "string" ? pr.title : "",
+      title: typeof pr?.title === "string" ? pr.title : "",
       attention: analysis.attention,
       highestSeverity,
       signalCounts,

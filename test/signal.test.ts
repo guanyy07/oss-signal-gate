@@ -570,6 +570,17 @@ test("boundaries: malformed library input, markdown injection, unclosed comment"
   const a = analyzePr({ title: 42, body: {}, files: [null, { filename: 7 }, { filename: "src/a.ts", additions: -5, deletions: Number.NaN }] });
   assert.equal(a.stats.files, 1);
   assert.equal(a.stats.additions, 0);
+  // Non-string identity fields and a null PR are tolerated the same way:
+  // unknown author/bot status, never a TypeError.
+  const base = { title: "fix: something meaningful here", body: goodBody, files: [] };
+  // @ts-expect-error deliberately malformed
+  assert.ok(analyzePr({ ...base, author_association: 42 }));
+  // @ts-expect-error deliberately malformed
+  assert.ok(analyzePr({ ...base, user: { login: 42, type: "User" } }));
+  // @ts-expect-error deliberately malformed
+  assert.ok(analyzePr({ ...base, user: { login: "alice", type: 42 } }));
+  // @ts-expect-error deliberately malformed
+  assert.equal(analyzePr(null).stats.files, 0);
   const evil = {
     title: "update\n## Injected heading `code`",
     body: "",

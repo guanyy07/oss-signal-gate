@@ -158,6 +158,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Malformed identity fields no longer crash `analyzePr`: a non-string
+  `author_association`, `user.login`, or `user.type` from a library
+  caller (and a null PR object) previously threw a `TypeError`, while
+  title/body/files were already tolerated. They now read as unknown
+  author/bot status, consistent with the rest of the input handling.
 - `binary-files` now judges both ends of a rename, like the other
   path-identity signals: renaming `tools/helper.exe` to
   `tools/helper.dat` (or `logo.png` to `logo.txt`) previously produced
