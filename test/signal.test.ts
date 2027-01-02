@@ -381,6 +381,12 @@ test("categorize: real-world layouts across ecosystems", () => {
     ["settings.gradle.kts", "infra"],
     ["gradlew", "infra"],
     ["mvnw.cmd", "infra"],
+    // Extensionless repo-governance files are infra, not product code:
+    ["Jenkinsfile", "infra"],
+    ["services/api/Jenkinsfile", "infra"],
+    ["CODEOWNERS", "infra"],
+    [".github/CODEOWNERS", "infra"],
+    ["docs/CODEOWNERS", "infra"],
     ["package.json", "deps"],
     ["Makefile", "infra"],
     ["Dockerfile", "infra"],
@@ -433,6 +439,41 @@ test("code + test-shaped docs still warns code-without-tests; fixture prose coun
     ],
   });
   assert.ok(!fixture.signals.some((s) => s.id === "code-without-tests"));
+});
+
+test("Jenkinsfile / CODEOWNERS are infra: no code-without-tests double-warn", () => {
+  const base = {
+    title: "ci: tune the pipeline stages",
+    body: "Adjusts stages. Fixes #12, verified in CI.",
+  };
+  // Every other CI file is config by extension; the extensionless
+  // Jenkinsfile used to categorize as code, so a pipeline-only PR
+  // double-warned (ci-workflow-changed + code-without-tests) and read
+  // as high attention.
+  const jenkins = analyzePr({
+    ...base,
+    files: [{ filename: "Jenkinsfile", additions: 10, deletions: 2, status: "modified" }],
+  });
+  assert.deepEqual(jenkins.signals.map((s) => s.id), ["ci-workflow-changed"]);
+  assert.equal(jenkins.attention, "medium");
+  // A CODEOWNERS-only PR is governance config, not untested code.
+  const owners = analyzePr({
+    ...base,
+    files: [{ filename: ".github/CODEOWNERS", additions: 3, deletions: 1, status: "modified" }],
+  });
+  assert.deepEqual(owners.signals, []);
+  assert.equal(owners.attention, "low");
+  // Control: real code alongside either still demands tests — infra
+  // files neither satisfy nor suppress the check.
+  const withCode = analyzePr({
+    ...base,
+    files: [
+      { filename: "src/parser.ts", additions: 40, deletions: 0, status: "modified" },
+      { filename: "Jenkinsfile", additions: 10, deletions: 2, status: "modified" },
+      { filename: "CODEOWNERS", additions: 1, deletions: 0, status: "modified" },
+    ],
+  });
+  assert.ok(withCode.signals.some((s) => s.id === "code-without-tests"));
 });
 
 test("deps-changed: human manifest change is info, bot bump is silent", () => {

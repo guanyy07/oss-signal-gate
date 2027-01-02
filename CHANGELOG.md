@@ -160,6 +160,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `Jenkinsfile` and `CODEOWNERS` are categorized as infra, not code.
+  Both are extensionless repo-governance files, and every other CI
+  file already escaped `code-without-tests` by being config by
+  extension — so a Jenkinsfile-only PR double-warned
+  (`ci-workflow-changed` + `code-without-tests`, high attention) and a
+  CODEOWNERS-only PR warned `code-without-tests`, as if either were
+  product code needing unit tests. Real code changed alongside either
+  still demands tests exactly as before.
 - `tests-removed` no longer misses gutting spread across files: the
   per-file "gutted" test required each file's own net loss to reach
   `thresholds.testsRemoved.minLines`, so deleting 25 lines from each

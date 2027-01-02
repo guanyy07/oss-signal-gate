@@ -839,8 +839,13 @@ const DEPS_FILE =
 // catalogs-in-code, …), not product code demanding unit tests; the
 // canonical build.gradle stays "deps" because DEPS_FILE is checked
 // first. Wrapper scripts (gradlew/mvnw) are tooling, likewise infra.
+// Jenkinsfile and CODEOWNERS are extensionless repo-governance files:
+// every other CI file is config by extension, so a Jenkinsfile-only PR
+// used to double-warn (ci-workflow-changed + code-without-tests, high
+// attention) and a CODEOWNERS-only PR warned code-without-tests, as if
+// either were product code needing unit tests.
 const INFRA_FILE =
-  /(^|\/)(Makefile|Dockerfile(\.[a-z]+)?|CMakeLists\.txt|\.gitignore|\.dockerignore|\.gitattributes|\.editorconfig|[\w.-]+\.gradle(\.kts)?|gradlew(\.bat)?|mvnw(\.cmd)?)$/i;
+  /(^|\/)(Makefile|Dockerfile(\.[a-z]+)?|CMakeLists\.txt|\.gitignore|\.dockerignore|\.gitattributes|\.editorconfig|Jenkinsfile|CODEOWNERS|[\w.-]+\.gradle(\.kts)?|gradlew(\.bat)?|mvnw(\.cmd)?)$/i;
 // requirements_test.txt / test-requirements.txt are dependency manifests,
 // not test files: the "_test." test-file pattern must not claim them
 // (a bot bumping one read as "tests-only" on home-assistant/core#200787).
