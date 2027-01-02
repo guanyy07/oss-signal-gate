@@ -970,6 +970,52 @@ test("pure rename into/out of a dependency manifest fires deps-changed", () => {
   assert.ok(!bot.includes("deps-changed"));
 });
 
+test("manifest renamed onto a generated path still fires deps-changed", () => {
+  // Generated-ness is per end: renaming Gemfile onto its lockfile (or a
+  // manifest into vendor/ or a linguist-generated tree) removes the
+  // manifest just as deleting it would — it must not escape the signal
+  // merely because the destination path looks generated.
+  for (const file of [
+    { filename: "Gemfile.lock", previous_filename: "Gemfile" },
+    { filename: "vendor/package.json", previous_filename: "package.json" },
+    { filename: "generated/package.json", previous_filename: "package.json" },
+  ]) {
+    const got = ids({
+      title: "chore: tidy the project root files",
+      body: goodBody,
+      files: [{ ...file, additions: 0, deletions: 0, status: "renamed" }],
+    });
+    assert.ok(got.includes("deps-changed"), JSON.stringify(file));
+  }
+  const marked = ids({
+    title: "chore: tidy the project root files",
+    body: goodBody,
+    gitattributes: "snapshots/** linguist-generated\n",
+    files: [{
+      filename: "snapshots/package.json", previous_filename: "package.json",
+      additions: 0, deletions: 0, status: "renamed",
+    }],
+  });
+  assert.ok(marked.includes("deps-changed"));
+  // Controls: a manifest generated at its own end stays excluded — a
+  // vendored manifest edit, and a manifest the base branch itself marks
+  // linguist-generated being renamed away.
+  assert.ok(!ids({
+    title: "chore: refresh the vendored tree",
+    body: goodBody,
+    files: [{ filename: "vendor/package.json", additions: 1, deletions: 1 }],
+  }).includes("deps-changed"));
+  assert.ok(!ids({
+    title: "chore: tidy the project root files",
+    body: goodBody,
+    gitattributes: "package.json linguist-generated\n",
+    files: [{
+      filename: "package.json.bak", previous_filename: "package.json",
+      additions: 0, deletions: 0, status: "renamed",
+    }],
+  }).includes("deps-changed"));
+});
+
 test("ordinary renames stay quiet; previous_filename only counts for renames", () => {
   // A plain module move is still not review volume or a policy event.
   assert.deepEqual(ids({

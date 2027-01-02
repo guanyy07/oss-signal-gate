@@ -1395,7 +1395,8 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
     ? parseGitattributes(pr.gitattributes) : [];
   // linguist-generated (base branch) decides when present; an explicit
   // -linguist-generated overrides the heuristic, !…/no rule falls back.
-  const isGen = (f: PrFile) => linguistGenerated(f.filename, attrRules) ?? GENERATED.test(f.filename);
+  const isGenPath = (p: string) => linguistGenerated(p, attrRules) ?? GENERATED.test(p);
+  const isGen = (f: PrFile) => isGenPath(f.filename);
   const generated = visible.filter(isGen);
   // A pure rename (moved, zero lines changed) is not review volume: a
   // 60-file directory move must not read as a huge untested diff. Renames
@@ -1927,12 +1928,17 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
   // rename into or out of a manifest path (package.json ->
   // package.json.bak, or an unreviewed file renamed into place) is a
   // manifest change even though it carries no line changes, so pure
-  // renames are included here while generated files stay excluded.
+  // renames are included here. Generated-ness is judged per end: a
+  // manifest renamed onto a generated path (Gemfile -> Gemfile.lock,
+  // package.json -> vendor/package.json) still removes the manifest,
+  // exactly as deleting it would, while a manifest that is itself
+  // generated at both ends (vendored, or linguist-generated in base)
+  // stays excluded.
+  const isDepsEnd = (p: string) => categorize(p) === "deps" && !isGenPath(p);
   const depsFiles = visible.filter((f) => {
-    if (isGen(f)) return false;
-    if (categorize(f.filename) === "deps") return true;
+    if (isDepsEnd(f.filename)) return true;
     const prev = previousFilename(f);
-    return prev !== undefined && categorize(prev) === "deps";
+    return prev !== undefined && isDepsEnd(prev);
   });
   if (!bot && depsFiles.length > 0)
     push({
