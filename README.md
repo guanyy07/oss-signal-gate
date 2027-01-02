@@ -231,7 +231,7 @@ Semantics, exactly:
 | `binary-files` | ℹ️ info / ⚠️ warn | Binary-extension files changed, including a binary renamed to a non-binary extension (`helper.exe` → `helper.dat` is still binary content). Info for media/docs assets and executables under test/fixture paths; warn for shipped executables/archives (`.exe`, `.dll`, `.so`, `.zip`, `.wasm`, …), judged on either end of a rename. |
 | `vague-title` | ℹ️ info | Title is only generic words ("update stuff") or shorter than `minTitleLength` (default 10) after stripping a conventional-commit prefix. `Fix #123` and version bumps are exempt. |
 | `tests-only` | ℹ️ info | Every counted file is a test/fixture. Usually a quick review (not fired when the tests are being deleted — see `tests-removed`). |
-| `tests-removed` | ⚠️ warn / ℹ️ info | Test files deleted or gutted/shrunk (additions at most a quarter of deletions per file) with a net test-line loss ≥ `thresholds.testsRemoved.minLines` (default 50) after offsetting added test lines — the threshold is on the aggregate loss, so gutting spread across many files counts just like deleting many small files, while moving/replacing tests stays quiet; fixture/testdata churn excluded. Warn when surviving code changed in the same PR (the make-CI-green-by-deleting-tests shape; subsumes `code-without-tests` instead of double-warning); info when no live code changed (feature removal taking its tests) and for first-time contributors. Deleted tests never satisfy `code-without-tests` or count as verification. |
+| `tests-removed` | ⚠️ warn / ℹ️ info | Test files deleted, gutted/shrunk (additions at most a quarter of deletions per file), or renamed out of the test path with deletions reported (the rename spelling of a deletion; additions in the non-test destination do not offset the loss, and a pure rename reports no deletions to threshold) with a net test-line loss ≥ `thresholds.testsRemoved.minLines` (default 50) after offsetting added test lines — the threshold is on the aggregate loss, so gutting spread across many files counts just like deleting many small files, while moving/replacing tests stays quiet; fixture/testdata churn excluded. Warn when surviving code changed in the same PR (the make-CI-green-by-deleting-tests shape; subsumes `code-without-tests` instead of double-warning); info when no live code changed (feature removal taking its tests) and for first-time contributors. Deleted tests never satisfy `code-without-tests` or count as verification. |
 | `generated-heavy` | ℹ️ info | ≥80% of changed lines (and ≥500 lines) are generated/lock/snapshot churn, excluded from size signals. |
 | `heavy-deletions` | ℹ️ info | ≥200 counted deletions and deletions ≥ 4× additions. Often healthy dead-code removal — confirming intent. |
 | `no-verification` | ℹ️ info | Description never mentions testing/verification/repro (incl. 测试/验证） **and** no test file was touched. A bare "screenshot" claim doesn't count — actual image markup does. Skipped for docs-only/CI-only PRs. |
@@ -262,9 +262,11 @@ Notes:
   `.github/workflows/` disables it like deleting it, renaming
   `helper.exe` to `helper.dat` does not make it reviewable, and moving
   a file out of a forbidden/sensitive/owned path does not escape the
-  check. Volume signals judge the new path only — a pure
-  rename reports no line count, so `tests-removed` cannot apply its
-  line threshold to a test file renamed out of the test path.
+  check. Volume signals judge the new path only, with one exception:
+  an edited rename reports its deletions, so `tests-removed` applies
+  its line threshold to a test file renamed out of the test path,
+  exactly as deleting it would. A pure rename reports no line count,
+  so no line threshold can apply to it.
 - When nothing is counted (lockfile/generated/pure-rename-only PR), the
   description/verification/issue signals stay silent: there is no
   reviewable change to describe.

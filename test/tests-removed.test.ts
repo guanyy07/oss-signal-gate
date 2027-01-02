@@ -188,6 +188,112 @@ test("disableSignals turns it off and code-without-tests returns", () => {
   assert.ok(got.includes("code-without-tests"));
 });
 
+test("test file renamed out of the test path and gutted warns like a deletion", () => {
+  // The rename spelling of a test deletion used to escape entirely:
+  // judging only the new path, test/parser.test.ts -> src/parser.check.ts
+  // (+1/-200) left the counted test files, so the same loss that warns
+  // as delete + re-add read as a clean, low-attention card — a token
+  // surviving test even suppressed code-without-tests. An edited
+  // rename reports its deletions, so the line threshold applies to
+  // them exactly as deleting the test file would.
+  const renamedOut: PrFile = {
+    filename: "src/parser.check.ts",
+    previous_filename: "test/parser.test.ts",
+    additions: 1, deletions: 200, status: "renamed",
+  };
+  const p = pr([
+    f("src/parser.ts", 20, 2, "modified"),
+    renamedOut,
+    f("test/other.test.ts", 5, 0, "added"),
+  ]);
+  const a = analyzePr(p);
+  assert.equal(sig(p, "tests-removed")?.severity, "warn");
+  assert.match(sig(p, "tests-removed")!.detail, /renamed out of the test path/);
+  assert.match(sig(p, "tests-removed")!.detail, /test\/parser\.test\.ts → src\/parser\.check\.ts/);
+  assert.match(sig(p, "tests-removed")!.detail, /Net test change is -195/);
+  assert.equal(a.attention, "medium");
+
+  // Additions in the non-test destination do not offset the loss:
+  // converting a 200-line test file into a 200-line helper module is
+  // still 200 test lines gone, as delete + add would read.
+  const converted = pr([
+    f("src/parser.ts", 20, 2, "modified"),
+    { ...renamedOut, additions: 200 },
+  ]);
+  assert.equal(sig(converted, "tests-removed")?.severity, "warn");
+  assert.match(sig(converted, "tests-removed")!.detail, /Net test change is -200/);
+
+  // Renaming onto a generated path does not hide it either (the file
+  // leaves the counted set, but the old test path is still judged).
+  const toVendor = pr([
+    f("src/parser.ts", 20, 2, "modified"),
+    { ...renamedOut, filename: "vendor/parser.ts" },
+  ]);
+  assert.equal(sig(toVendor, "tests-removed")?.severity, "warn");
+
+  // Controls. A pure rename reports no deletions, so no line threshold
+  // can apply (known limitation; code-without-tests still fires).
+  const pure = pr([
+    f("src/parser.ts", 20, 2, "modified"),
+    { ...renamedOut, additions: 0, deletions: 0 },
+  ]);
+  assert.ok(!ids(pure).includes("tests-removed"));
+  assert.ok(ids(pure).includes("code-without-tests"));
+  // A rename that stays a test file is judged as gutted, once — never
+  // double-counted as renamed out as well.
+  const withinTests = pr([
+    f("src/parser.ts", 20, 2, "modified"),
+    { ...renamedOut, filename: "test/parser.spec.ts", deletions: 180 },
+  ]);
+  assert.equal(sig(withinTests, "tests-removed")?.severity, "warn");
+  assert.match(sig(withinTests, "tests-removed")!.detail, /gutted or shrunk/);
+  assert.doesNotMatch(sig(withinTests, "tests-removed")!.detail, /renamed out/);
+  assert.match(sig(withinTests, "tests-removed")!.detail, /Net test change is -179/);
+  // Added test lines still offset a rename-out loss, like a deletion.
+  const offset = pr([
+    f("src/parser.ts", 20, 2, "modified"),
+    { ...renamedOut, deletions: 60 },
+    f("test/new-suite.test.ts", 55, 0, "added"),
+  ]);
+  assert.ok(!ids(offset).includes("tests-removed"));
+  // Fixture/testdata renamed out is still fixture churn, not coverage.
+  const fixture = pr([
+    f("src/parser.ts", 20, 2, "modified"),
+    {
+      filename: "src/golden.json",
+      previous_filename: "test/fixtures/golden.json",
+      additions: 1, deletions: 200, status: "renamed",
+    },
+    f("test/parser.test.ts", 20, 0, "modified"),
+  ]);
+  assert.ok(!ids(fixture).includes("tests-removed"));
+  // A snapshot renamed out is snapshot churn, not lost coverage.
+  const snapshot = pr([
+    f("src/parser.ts", 20, 2, "modified"),
+    {
+      filename: "src/parser.snap",
+      previous_filename: "test/__snapshots__/parser.test.ts.snap",
+      additions: 1, deletions: 200, status: "renamed",
+    },
+    f("test/parser.test.ts", 20, 0, "modified"),
+  ]);
+  assert.ok(!ids(snapshot).includes("tests-removed"));
+  // A copy leaves the original test file in place: no removal.
+  const copied = pr([
+    f("src/parser.ts", 20, 2, "modified"),
+    { ...renamedOut, status: "copied" },
+    f("test/other.test.ts", 5, 0, "added"),
+  ]);
+  assert.ok(!ids(copied).includes("tests-removed"));
+  // ignorePaths still wins over both ends of the rename.
+  const ignored = pr([
+    f("src/parser.ts", 20, 2, "modified"),
+    { ...renamedOut, filename: "archive/parser.check.ts" },
+    f("test/other.test.ts", 5, 0, "added"),
+  ]);
+  assert.ok(!ids(ignored, { ignorePaths: ["archive/**"] }).includes("tests-removed"));
+});
+
 test("thresholds.testsRemoved.minLines is configurable and validated", () => {
   const p = pr([
     f("src/parser.ts", 18, 6, "modified"),

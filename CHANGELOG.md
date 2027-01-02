@@ -160,6 +160,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `tests-removed` no longer misses a test file renamed out of the
+  test path and gutted in the move: judging only the new path,
+  `test/parser.test.ts` → `src/parser.check.ts` (+1/-200) alongside a
+  code change produced a clean, low-attention card (a token surviving
+  test even suppressed `code-without-tests`), while the identical loss
+  spelled as delete + re-add warned. An edited rename reports its
+  deletions, so the line threshold now applies to them exactly as
+  deleting the test file would, and additions in the non-test
+  destination do not offset the loss. A pure rename still reports no
+  deletions to threshold, renames that stay test files are judged as
+  gutted once (never double-counted), fixture/testdata renames stay
+  excluded, a copy is not a removal, and `ignorePaths` still wins.
 - `ignorePaths` patterns are now normalized and validated like every
   other config glob list (`pathThresholds`, `repoConstraints`); it was
   the one list that skipped that step, so spellings a maintainer

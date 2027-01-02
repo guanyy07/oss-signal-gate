@@ -24,9 +24,11 @@ export interface PrFile {
    * `.github/workflows/ci.yml` to `ci.yml.disabled` disables CI exactly
    * like deleting it, and moving a file out of a forbidden/sensitive/
    * owned path must not escape the check that deleting it would trip.
-   * Volume signals still judge the new path only (a pure rename reports
-   * no line count, so e.g. `tests-removed` cannot honestly apply its
-   * line threshold to a renamed-away test file).
+   * Volume signals still judge the new path only, with one exception:
+   * an edited rename reports its deletions, so `tests-removed` applies
+   * its line threshold to a test file renamed out of the test path,
+   * exactly as deleting it would. A pure rename reports no line count,
+   * so no line threshold can honestly apply to it.
    */
   previous_filename?: string;
 }
@@ -1809,15 +1811,40 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
     f.status !== "removed" && f.status !== "added" &&
     num(f.deletions) > num(f.additions) &&
     num(f.additions) * 4 <= num(f.deletions));
+  // A test file renamed OUT of the test path (test/parser.test.ts ->
+  // src/parser.check.ts) leaves the counted test files entirely, so
+  // judging only the new path let the rename spelling of a test
+  // deletion escape: delete + re-add as a non-test file warned, while
+  // rename + gut in the move read as low attention (a token surviving
+  // test even suppressed code-without-tests). An edited rename reports
+  // its deletions, so the line threshold can honestly apply to them,
+  // exactly as deleting the test file would; the additions land in a
+  // non-test file, so they do not offset the loss. A pure rename
+  // reports no deletions and stays quiet — the file's size is unknown,
+  // so no line threshold can be applied to it. Judged on `visible`
+  // (ignorePaths still wins) and on the old path being a real test,
+  // fixture/testdata and generated/snapshot old paths excluded as
+  // above; a rename that stays a real
+  // test file is already in realTestFiles and judged there, never
+  // counted twice.
+  const realTestSet = new Set(realTestFiles);
+  const renamedOutTests = visible.filter((f) => {
+    if (realTestSet.has(f) || num(f.deletions) === 0) return false;
+    const prev = previousFilename(f);
+    return prev !== undefined && categorize(prev) === "test" &&
+      !FIXTURE_DIR.test(prev) && !isGenPath(prev);
+  });
   const testLossLines =
-    [...removedTests, ...guttedTests].reduce((s, f) => s + num(f.deletions), 0);
+    [...removedTests, ...guttedTests, ...renamedOutTests]
+      .reduce((s, f) => s + num(f.deletions), 0);
   const testGainLines = realTestFiles
     .filter((f) => f.status !== "removed")
     .reduce((s, f) => s + num(f.additions), 0);
   const netTestLoss = testLossLines - testGainLines;
   const liveCodeFiles = buckets.reduce((s, b) => s + b.liveCode, 0);
   const testsRemovedFires =
-    (removedTests.length > 0 || guttedTests.length > 0) && netTestLoss >= trMinLines;
+    (removedTests.length > 0 || guttedTests.length > 0 ||
+     renamedOutTests.length > 0) && netTestLoss >= trMinLines;
   const testsRemovedSeverity: SignalSeverity =
     liveCodeFiles > 0 && !newcomer ? "warn" : "info";
   if (testsRemovedFires) {
@@ -1833,6 +1860,11 @@ export function analyzePr(pr: PullRequestInput, configInput?: unknown): Analysis
         `(+${guttedTests.reduce((s, f) => s + num(f.additions), 0)}/` +
         `-${guttedTests.reduce((s, f) => s + num(f.deletions), 0)} lines): ` +
         listFiles(guttedTests));
+    if (renamedOutTests.length > 0)
+      parts.push(
+        `${renamedOutTests.length} test file(s) renamed out of the test path ` +
+        `(-${renamedOutTests.reduce((s, f) => s + num(f.deletions), 0)} test lines): ` +
+        listFiles(renamedOutTests));
     push({
       id: "tests-removed",
       severity: testsRemovedSeverity,
